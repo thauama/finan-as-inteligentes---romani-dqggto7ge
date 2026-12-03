@@ -21,6 +21,8 @@ export interface Category extends RecordModel {
   user: string
 }
 
+export type TransactionStatus = 'pago' | 'recebido' | 'em_aberto'
+
 export interface Transaction extends RecordModel {
   description: string
   amount: number
@@ -31,6 +33,7 @@ export interface Transaction extends RecordModel {
   destination_account?: string
   attachment?: string
   notes?: string
+  status?: TransactionStatus
   user: string
   expand?: {
     category?: Category

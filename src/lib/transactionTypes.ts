@@ -2,6 +2,22 @@ import type { Transaction } from '@/types/finance'
 
 export const TRANSFER_TYPE = 'transferencia' as const
 
+/** Status de quitação de um lançamento. */
+export type TransactionStatus = 'pago' | 'recebido' | 'em_aberto'
+
+/**
+ * Um lançamento conta como REALIZADO quando está quitado:
+ * despesas/transferências com status 'pago', receitas com status 'recebido'.
+ * 'em_aberto' significa previsto — ainda não entrou nem saiu dinheiro.
+ * Lançamentos antigos (sem status) são considerados quitados (comportamento histórico).
+ */
+export function isTransactionSettled(transaction: Pick<Transaction, 'type' | 'status'>): boolean {
+  const status = transaction.status || 'pago'
+  if (status === 'em_aberto') return false
+  if (transaction.type === 'receita') return status === 'recebido' || status === 'pago'
+  return status === 'pago'
+}
+
 export function isTransfer(transaction: Pick<Transaction, 'type'>): boolean {
   return transaction.type === TRANSFER_TYPE
 }

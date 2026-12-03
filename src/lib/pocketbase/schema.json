@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-03T14:58:12.493Z",
+  "generatedAt": "2026-12-03T15:15:03.911Z",
   "collections": [
     {
       "name": "users",
@@ -258,6 +258,13 @@
           "required": false,
           "system": false,
           "collectionRef": "accounts"
+        },
+        {
+          "name": "status",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["pago", "recebido", "em_aberto"]
         }
       ],
       "indexes": [

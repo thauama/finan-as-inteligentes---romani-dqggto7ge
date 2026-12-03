@@ -10,35 +10,31 @@ import {
 
 import { useRealtime } from '@/hooks/use-realtime'
 import { MonthYearNav } from '@/components/finance/MonthYearNav'
-import { brl, currentMonth, monthBounds, monthTitle, shiftMonth, toDateInput } from '@/lib/format'
-import { listBills } from '@/services/bills'
+import { brl, currentMonth, monthBounds, monthTitle, shiftMonth } from '@/lib/format'
+import { isTransactionSettled } from '@/lib/transactionTypes'
 import { listTransactions } from '@/services/transactions'
-import type { Bill, Transaction } from '@/types/finance'
+import type { Transaction } from '@/types/finance'
 
 /**
  * Aba Início — comparação Previsto × Realizado do mês selecionado
  * (padrão: mês corrente; navegação permite qualquer mês de qualquer ano).
  *
  * Definições (mesmas janelas/regras do Dashboard, regra v0.0.21 de parcelas):
- * - Previsto para entrar  = receitas lançadas no mês + contas a receber pendentes com vencimento no mês.
- * - Previsto para pagar   = despesas lançadas no mês (parcela conta só no mês do vencimento) +
- *                           contas a pagar pendentes com vencimento no mês.
- * - Já recebido / já pago = apenas os lançamentos do mês (dinheiro que movimentou de fato).
+ * - Previsto para entrar  = receitas EM ABERTO do mês (a receber).
+ * - Previsto para pagar   = despesas EM ABERTO do mês (a pagar; parcela conta só no mês do vencimento).
+ * - Já recebido / já pago = lançamentos QUITADOS (pago/recebido) do mês — dinheiro que movimentou de fato.
  * - Sobra do mês anterior = acumulado realizado até o fim do mês anterior ao SELECIONADO
- *                           (todas as receitas − despesas com data anterior ao mês exibido).
+ *                           (receitas − despesas quitadas com data anterior ao mês exibido).
  * - Transferências ficam fora de todos os totais.
  */
 export default function InicioPage() {
   const [transactions, setTransactions] = useState<Transaction[]>([])
-  const [bills, setBills] = useState<Bill[]>([])
   const [loading, setLoading] = useState(true)
   const [month, setMonth] = useState<string>(() => currentMonth())
 
   const reload = useCallback(async () => {
     try {
-      const [txs, billList] = await Promise.all([listTransactions(), listBills()])
-      setTransactions(txs)
-      setBills(billList)
+      setTransactions(await listTransactions())
     } finally {
       setLoading(false)
     }
@@ -50,38 +46,35 @@ export default function InicioPage() {
   useRealtime<Transaction>('transactions', () => {
     void reload()
   })
-  useRealtime<Bill>('bills', () => {
-    void reload()
-  })
 
   const { start, next } = monthBounds(month)
-  const monthStartDay = start.slice(0, 10)
-  const monthEndDay = next.slice(0, 10)
 
   const summary = useMemo(() => {
     const inMonth = transactions.filter((t) => t.date >= start && t.date < next)
-    const recebido = inMonth
+
+    // Realizado: apenas lançamentos quitados (pago/recebido) do mês.
+    const settledInMonth = inMonth.filter((t) => isTransactionSettled(t))
+    const recebido = settledInMonth
       .filter((t) => t.type === 'receita')
       .reduce((sum, t) => sum + t.amount, 0)
-    const pago = inMonth.filter((t) => t.type === 'despesa').reduce((sum, t) => sum + t.amount, 0)
+    const pago = settledInMonth
+      .filter((t) => t.type === 'despesa')
+      .reduce((sum, t) => sum + t.amount, 0)
 
-    // Contas pendentes do mês (em aberto ou atrasadas no próprio mês) — o
-    // previsto que ainda não virou lançamento.
-    const pendingInMonth = bills.filter((bill) => {
-      if (bill.status === 'pago') return false
-      const day = toDateInput(bill.due_date)
-      return day >= monthStartDay && day < monthEndDay
-    })
-    const aReceber = pendingInMonth
-      .filter((bill) => bill.direction === 'receber')
-      .reduce((sum, bill) => sum + bill.amount, 0)
-    const aPagar = pendingInMonth
-      .filter((bill) => bill.direction === 'pagar')
-      .reduce((sum, bill) => sum + bill.amount, 0)
+    // Previsto: lançamentos EM ABERTO do mês (ainda não pagos/recebidos).
+    const openInMonth = inMonth.filter(
+      (t) => !isTransactionSettled(t) && t.type !== 'transferencia',
+    )
+    const aReceber = openInMonth
+      .filter((t) => t.type === 'receita')
+      .reduce((sum, t) => sum + t.amount, 0)
+    const aPagar = openInMonth
+      .filter((t) => t.type === 'despesa')
+      .reduce((sum, t) => sum + t.amount, 0)
 
-    // Sobra acumulada até o fim do mês anterior (realizado histórico).
+    // Sobra acumulada até o fim do mês anterior (realizado histórico, só quitados).
     const sobraAnterior = transactions
-      .filter((t) => t.type !== 'transferencia' && t.date < start)
+      .filter((t) => t.type !== 'transferencia' && t.date < start && isTransactionSettled(t))
       .reduce((sum, t) => sum + (t.type === 'receita' ? t.amount : -t.amount), 0)
 
     return {
@@ -89,13 +82,13 @@ export default function InicioPage() {
       pago,
       aReceber,
       aPagar,
-      pendingReceberCount: pendingInMonth.filter((b) => b.direction === 'receber').length,
-      pendingPagarCount: pendingInMonth.filter((b) => b.direction === 'pagar').length,
+      pendingReceberCount: openInMonth.filter((t) => t.type === 'receita').length,
+      pendingPagarCount: openInMonth.filter((t) => t.type === 'despesa').length,
       sobraAnterior,
       previstoEntrar: recebido + aReceber,
       previstoSair: pago + aPagar,
     }
-  }, [transactions, bills, start, next, monthStartDay, monthEndDay])
+  }, [transactions, start, next])
 
   const { recebido, pago, aReceber, aPagar, sobraAnterior, previstoEntrar, previstoSair } = summary
   const totalPrevisto = sobraAnterior + previstoEntrar - previstoSair
@@ -144,7 +137,7 @@ export default function InicioPage() {
               tone="success"
               hint={
                 aReceber > 0
-                  ? `Inclui ${brl.format(aReceber)} em ${summary.pendingReceberCount} conta(s) a receber`
+                  ? `Inclui ${brl.format(aReceber)} em ${summary.pendingReceberCount} lançamento(s) em aberto`
                   : undefined
               }
             />
@@ -155,7 +148,7 @@ export default function InicioPage() {
               tone="danger"
               hint={
                 aPagar > 0
-                  ? `Inclui ${brl.format(aPagar)} em ${summary.pendingPagarCount} conta(s) a pagar`
+                  ? `Inclui ${brl.format(aPagar)} em ${summary.pendingPagarCount} lançamento(s) em aberto`
                   : undefined
               }
             />
@@ -255,8 +248,8 @@ export default function InicioPage() {
         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
         <span>
           Transferências entre contas não entram nos totais. Cada parcela de parcelamento conta como
-          realizada somente no mês do vencimento. Contas liquidadas viram lançamentos e passam a
-          contar no realizado.
+          realizada somente no mês do vencimento. Marcar um lançamento como pago/recebido o move do
+          previsto para o realizado.
         </span>
       </p>
     </div>

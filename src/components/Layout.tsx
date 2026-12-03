@@ -5,7 +5,6 @@ import {
   CalendarCheck,
   ChevronDown,
   CircleHelp,
-  CreditCard,
   FolderTree,
   Home,
   LogOut,
@@ -42,18 +41,16 @@ import { useRealtime } from '@/hooks/use-realtime'
 import { useAuth } from '@/contexts/AuthContext'
 import { FinanceProvider, useFinance } from '@/contexts/FinanceContext'
 import { getCategoryDescendantIds } from '@/lib/categories'
-import { daysUntil, escapeFilter } from '@/lib/format'
+import { escapeFilter } from '@/lib/format'
 import pb from '@/lib/pocketbase/client'
-import { listBills } from '@/services/bills'
 import { listTransactions } from '@/services/transactions'
-import type { Bill, Transaction, TransactionType } from '@/types/finance'
+import type { Transaction, TransactionType } from '@/types/finance'
 import { TransactionModal } from '@/components/finance/TransactionModal'
 
 const navItems = [
   { to: '/', label: 'Painel', icon: Home, exact: true },
   { to: '/inicio', label: 'Início', icon: CalendarCheck },
   { to: '/lancamentos', label: 'Lançamentos', icon: ReceiptText },
-  { to: '/contas', label: 'Contas', icon: CreditCard },
   { to: '/recorrentes', label: 'Recorrentes', icon: Repeat },
   { to: '/categorias', label: 'Categorias', icon: FolderTree },
   { to: '/assistente', label: 'Assistente IA', icon: Bot },
@@ -79,7 +76,6 @@ function AppShell() {
   const [menuOpen, setMenuOpen] = useState(false)
   const [transactionOpen, setTransactionOpen] = useState(false)
   const [defaultType, setDefaultType] = useState<TransactionType>('despesa')
-  const [bills, setBills] = useState<Bill[]>([])
   const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<Transaction[]>([])
@@ -87,17 +83,6 @@ function AppShell() {
   const [supportOpen, setSupportOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [profileName, setProfileName] = useState(String(user?.name || ''))
-
-  const reloadBills = () =>
-    listBills()
-      .then(setBills)
-      .catch(() => setBills([]))
-  useEffect(() => {
-    void reloadBills()
-  }, [])
-  useRealtime<Bill>('bills', () => {
-    void reloadBills()
-  })
 
   useEffect(() => {
     const handler = (event: Event) => {
@@ -163,14 +148,6 @@ function AppShell() {
     setMenuOpen(false)
   }, [location.pathname])
 
-  const overdue = bills.filter(
-    (bill) =>
-      bill.status === 'atrasado' || (bill.status === 'em_aberto' && daysUntil(bill.due_date) < 0),
-  ).length
-  const nextSeven = bills.filter(
-    (bill) =>
-      bill.status === 'em_aberto' && daysUntil(bill.due_date) >= 0 && daysUntil(bill.due_date) <= 7,
-  ).length
   const firstName = String(user?.name || user?.email || 'Usuário').split(' ')[0]
   const initials = String(user?.name || user?.email || 'U')
     .split(' ')
@@ -198,8 +175,6 @@ function AppShell() {
   const sidebar = (
     <Sidebar
       user={user}
-      overdue={overdue}
-      nextSeven={nextSeven}
       onSupport={() => setSupportOpen(true)}
       onManageUsers={() => navigate('/usuarios')}
       onOpenSettings={() => navigate('/configuracoes')}
@@ -260,16 +235,11 @@ function AppShell() {
             Novo lançamento
           </button>
           <button
-            onClick={() => navigate('/contas?status=atrasadas')}
+            onClick={() => navigate('/lancamentos?status=em_aberto')}
             className="relative rounded-full bg-fin-surface p-3 text-fin-muted transition hover:text-fin-primary"
-            aria-label={`${overdue} notificações`}
+            aria-label="Notificações"
           >
             <Bell className="h-5 w-5" />
-            {overdue > 0 && (
-              <span className="absolute -right-0.5 -top-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-fin-danger px-1 text-[10px] font-bold text-white">
-                {overdue}
-              </span>
-            )}
           </button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -417,15 +387,11 @@ function AppShell() {
 
 function Sidebar({
   user,
-  overdue,
-  nextSeven,
   onSupport,
   onManageUsers,
   onOpenSettings,
 }: {
   user: import('pocketbase').RecordModel | null
-  overdue: number
-  nextSeven: number
   onSupport: () => void
   onManageUsers: () => void
   onOpenSettings: () => void
@@ -467,31 +433,6 @@ function Sidebar({
         ))}
       </nav>
       <div className="mx-2 my-5 h-px shrink-0 bg-fin-border" />
-      <div className="shrink-0">
-        <p className="mb-2 px-3 text-[11px] font-bold uppercase tracking-[.12em] text-fin-muted">
-          Resumo
-        </p>
-        <NavLink
-          to="/contas?status=atrasadas"
-          className="flex items-center justify-between rounded-xl px-3 py-2.5 text-sm text-fin-muted hover:bg-white"
-        >
-          <span>Atrasadas</span>
-          <span
-            className={`rounded-md px-2 py-0.5 text-xs font-bold ${overdue ? 'bg-red-50 text-fin-danger' : 'bg-white text-fin-muted'}`}
-          >
-            {overdue}
-          </span>
-        </NavLink>
-        <NavLink
-          to="/contas?status=em_aberto"
-          className="flex items-center justify-between rounded-xl px-3 py-2.5 text-sm text-fin-muted hover:bg-white"
-        >
-          <span>A vencer (7 dias)</span>
-          <span className="rounded-md bg-white px-2 py-0.5 text-xs font-bold text-fin-primary">
-            {nextSeven}
-          </span>
-        </NavLink>
-      </div>
       {/* Card do Usuário Conectado */}
       <div className="mt-auto shrink-0 pt-5 border-t border-fin-border">
         <div className="mb-2 flex items-center gap-2.5 rounded-xl bg-white p-2.5 shadow-sm border border-fin-border/60">

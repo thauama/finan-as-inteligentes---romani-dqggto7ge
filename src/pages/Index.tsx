@@ -17,13 +17,10 @@ import {
 import {
   AlertCircle,
   AlertTriangle,
-  ArrowDownRight,
   MoreVertical,
   Trash2,
   ArrowRight,
-  ArrowUpRight,
   Banknote,
-  CalendarClock,
   Check,
   CheckCircle2,
   CreditCard,
@@ -38,33 +35,20 @@ import {
 
 import { AccountDeleteModal } from '@/components/finance/AccountDeleteModal'
 import { AccountModal } from '@/components/finance/AccountModal'
-import { BillModal } from '@/components/finance/BillModal'
-import { SettleBillModal } from '@/components/finance/SettleBillModal'
 import { openGlobalTransaction } from '@/components/Layout'
 import { useAuth } from '@/contexts/AuthContext'
 import { useFinance } from '@/contexts/FinanceContext'
 import { useCountUp } from '@/hooks/use-count-up'
 import { useRealtime } from '@/hooks/use-realtime'
 import { useToast } from '@/hooks/use-toast'
-import {
-  brl,
-  currentMonth,
-  daysUntil,
-  formatDate,
-  monthBounds,
-  monthTitle,
-  todayInput,
-} from '@/lib/format'
+import { brl, currentMonth, monthBounds, monthTitle, todayInput } from '@/lib/format'
 import { isInstallmentTransaction } from '@/lib/installments'
-import { listBills } from '@/services/bills'
 import { listBudgets } from '@/services/budgets'
 import { listRecurringTransactions } from '@/services/recurring'
 import { listTransactions } from '@/services/transactions'
 import type {
   Account,
   AiReport,
-  Bill,
-  BillDirection,
   Budget,
   Category,
   RecurringTransaction,
@@ -91,14 +75,10 @@ export default function Index() {
   const [budgets, setBudgets] = useState<Budget[]>([])
   const [recurrings, setRecurrings] = useState<RecurringTransaction[]>([])
   const [transactions, setTransactions] = useState<Transaction[]>([])
-  const [bills, setBills] = useState<Bill[]>([])
   const [aiReport, setAiReport] = useState<AiReport | null>(null)
   const [loadingReport, setLoadingReport] = useState(true)
   const [loading, setLoading] = useState(true)
   const [accountModal, setAccountModal] = useState(false)
-  const [billModal, setBillModal] = useState(false)
-  const [billDirection, setBillDirection] = useState<BillDirection>('pagar')
-  const [settling, setSettling] = useState<Bill | null>(null)
   const [showAllAccounts, setShowAllAccounts] = useState(false)
   const [accountMenu, setAccountMenu] = useState<string | null>(null)
   const [deletingAccount, setDeletingAccount] = useState<Account | null>(null)
@@ -108,15 +88,13 @@ export default function Index() {
 
   const reload = useCallback(async () => {
     try {
-      const [nextTransactions, nextBills, nextBudgets, nextRecurrings, report] = await Promise.all([
+      const [nextTransactions, nextBudgets, nextRecurrings, report] = await Promise.all([
         listTransactions(),
-        listBills(),
         listBudgets(),
         listRecurringTransactions().catch(() => []),
         getSavedReport(month).catch(() => null),
       ])
       setTransactions(nextTransactions)
-      setBills(nextBills)
       setBudgets(nextBudgets)
       setRecurrings(nextRecurrings)
       setAiReport(report)
@@ -130,9 +108,6 @@ export default function Index() {
     void reload()
   }, [reload])
   useRealtime<Transaction>('transactions', () => {
-    void reload()
-  })
-  useRealtime<Bill>('bills', () => {
     void reload()
   })
   useRealtime<Budget>('budgets', () => {
@@ -341,11 +316,6 @@ export default function Index() {
     })
   }, [budgets, categories, monthTransactions])
 
-  const upcoming = bills
-    .filter((bill) => bill.status !== 'pago')
-    .sort((a, b) => a.due_date.localeCompare(b.due_date))
-    .slice(0, 5)
-
   // Previsão de parcelas: lançamentos FUTUROS criados pela importação com
   // parcelamento (nota "parcela N/M" ou agrupamento "#P...") — fora do
   // realizado do mês, cada parcela será realizada no mês do seu vencimento.
@@ -375,11 +345,6 @@ export default function Index() {
   }, [transactions, today])
 
   const firstName = String(user?.name || 'Usuário').split(' ')[0]
-
-  function openBill(direction: BillDirection) {
-    setBillDirection(direction)
-    setBillModal(true)
-  }
 
   if (loading) return <DashboardSkeleton />
 
@@ -418,14 +383,6 @@ export default function Index() {
             <Plus className="h-4 w-4" />
             Lançamento
           </button>
-          <button className="btn-secondary" onClick={() => openBill('pagar')}>
-            <ArrowUpRight className="h-4 w-4" />
-            Pagar conta
-          </button>
-          <button className="btn-secondary" onClick={() => openBill('receber')}>
-            <ArrowDownRight className="h-4 w-4" />
-            Receber
-          </button>
         </div>
       </section>
 
@@ -433,7 +390,6 @@ export default function Index() {
       <DashboardAiCard
         currentMonthKey={month}
         transactions={monthTransactions}
-        bills={bills}
         categories={categories}
         aiReport={aiReport}
         loadingReport={loadingReport}
@@ -890,84 +846,6 @@ export default function Index() {
         </article>
       </section>
 
-      <article className="fin-card animate-fade-up stagger-4 overflow-hidden">
-        <div className="flex items-center justify-between border-b border-fin-border px-5 py-5 sm:px-6">
-          <div>
-            <h2 className="section-title">Contas a vencer</h2>
-            <p className="mt-1 text-xs text-fin-muted">Próximos compromissos e recebimentos</p>
-          </div>
-          <button
-            onClick={() => navigate('/contas?status=em_aberto')}
-            className="flex items-center gap-1 text-sm font-semibold text-fin-primary"
-          >
-            Ver todas <ArrowRight className="h-4 w-4" />
-          </button>
-        </div>
-        <div className="divide-y divide-fin-border">
-          {upcoming.map((bill) => {
-            const days = daysUntil(bill.due_date)
-            return (
-              <div
-                key={bill.id}
-                className="flex flex-col gap-3 px-5 py-4 transition hover:bg-fin-surface/60 sm:flex-row sm:items-center sm:px-6"
-              >
-                <span
-                  className={`grid h-10 w-10 shrink-0 place-items-center rounded-full ${
-                    days < 0
-                      ? 'fin-badge-danger !border-0'
-                      : bill.direction === 'receber'
-                        ? 'fin-badge-success !border-0'
-                        : 'fin-badge-warning !border-0'
-                  }`}
-                >
-                  <CalendarClock className="h-4 w-4" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <p className="truncate text-sm font-semibold text-fin-text">
-                      {bill.description}
-                    </p>
-                    {days < 0 ? (
-                      <span className="fin-badge fin-badge-danger">Atrasada</span>
-                    ) : days === 0 ? (
-                      <span className="fin-badge fin-badge-warning">Hoje</span>
-                    ) : null}
-                  </div>
-                  <p
-                    className={`mt-1 text-xs ${days < 0 ? 'font-medium text-fin-danger' : 'text-fin-muted'}`}
-                  >
-                    {days < 0
-                      ? `Vencida há ${Math.abs(days)} dia${Math.abs(days) === 1 ? '' : 's'}`
-                      : days === 0
-                        ? 'Vence hoje'
-                        : `Vence em ${days} dias`}{' '}
-                    · {formatDate(bill.due_date)}
-                  </p>
-                </div>
-                <p
-                  className={`text-sm font-bold ${bill.direction === 'receber' ? 'text-fin-success' : 'text-fin-text'}`}
-                >
-                  {bill.direction === 'receber' ? '+' : ''}
-                  {brl.format(bill.amount)}
-                </p>
-                <button
-                  onClick={() => setSettling(bill)}
-                  className="btn-secondary !min-h-[34px] !py-1.5 !text-xs shrink-0"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  {bill.direction === 'receber' ? 'Registrar recebimento' : 'Marcar como pago'}
-                </button>
-              </div>
-            )
-          })}
-          {upcoming.length === 0 && (
-            <div className="p-6">
-              <EmptyState icon={CheckCircle2} text="Tudo em dia. Nenhuma conta pendente." />
-            </div>
-          )}
-        </div>
-      </article>
-
       <AccountDeleteModal
         account={deletingAccount}
         open={Boolean(deletingAccount)}
@@ -991,31 +869,6 @@ export default function Index() {
             description: 'Ela já faz parte do seu saldo consolidado.',
           })
         }
-      />
-      <BillModal
-        open={billModal}
-        onOpenChange={setBillModal}
-        defaultDirection={billDirection}
-        onSaved={(bill) => {
-          setBills((current) => [...current, bill])
-          toast({
-            title: bill.direction === 'pagar' ? 'Conta a pagar criada' : 'Conta a receber criada',
-          })
-        }}
-      />
-      <SettleBillModal
-        bill={settling}
-        open={Boolean(settling)}
-        onOpenChange={(open) => {
-          if (!open) setSettling(null)
-        }}
-        onSettled={() => {
-          void reload()
-          toast({
-            title: 'Conta liquidada',
-            description: 'O lançamento correspondente foi criado.',
-          })
-        }}
       />
     </div>
   )

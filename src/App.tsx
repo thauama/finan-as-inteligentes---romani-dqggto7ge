@@ -7,7 +7,6 @@ import Index from '@/pages/Index'
 import InicioPage from '@/pages/Inicio'
 import OnboardingPage from '@/pages/Onboarding'
 import TransactionsPage from '@/pages/Transactions'
-import BillsPage from '@/pages/Bills'
 import CategoriesPage from '@/pages/Categories'
 import ReportsPage from '@/pages/Reports'
 import RecurringPage from '@/pages/Recorrentes'
@@ -123,7 +122,6 @@ export default function App() {
             <Route index element={<Index />} />
             <Route path="inicio" element={<InicioPage />} />
             <Route path="lancamentos" element={<TransactionsPage />} />
-            <Route path="contas" element={<BillsPage />} />
             <Route path="recorrentes" element={<RecurringPage />} />
             <Route path="categorias" element={<CategoriesPage />} />
             <Route path="relatorios" element={<ReportsPage />} />
