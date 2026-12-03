@@ -17,7 +17,6 @@ import {
   PlayCircle,
   RefreshCw,
   Save,
-  Send,
   Settings as SettingsIcon,
   ShieldCheck,
   Sparkles,
@@ -29,7 +28,6 @@ import { Switch } from '@/components/ui/switch'
 import { useAuth } from '@/contexts/AuthContext'
 import { useToast } from '@/hooks/use-toast'
 import { getUserSettings, updateUserSettings } from '@/services/settings'
-import { sendBillsDueReminders } from '@/services/bills'
 import { listEmailNotifications } from '@/services/emailNotifications'
 import { TourModal } from '@/components/finance/TourModal'
 import type { EmailNotification, UserSettings } from '@/types/finance'
@@ -63,7 +61,6 @@ export default function SettingsPage() {
   const [settings, setSettings] = useState<UserSettings | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
-  const [testingEmail, setTestingEmail] = useState(false)
 
   // Estados locais do formulário
   const [billsReminderEnabled, setBillsReminderEnabled] = useState(true)
@@ -213,30 +210,6 @@ export default function SettingsPage() {
       })
     } finally {
       setSaving(false)
-    }
-  }
-
-  const handleTestReminders = async () => {
-    try {
-      setTestingEmail(true)
-      const res = await sendBillsDueReminders()
-      toast({
-        title: 'Disparo executado',
-        description: res.message || 'Verificação executada com sucesso.',
-      })
-      // Atualiza o histórico após disparo manual
-      setTimeout(() => {
-        void loadHistory()
-      }, 800)
-    } catch (err: unknown) {
-      toast({
-        variant: 'destructive',
-        title: 'Falha no teste',
-        description:
-          (err as { message?: string })?.message || 'Não foi possível enviar o e-mail de teste.',
-      })
-    } finally {
-      setTestingEmail(false)
     }
   }
 
@@ -566,37 +539,6 @@ export default function SettingsPage() {
                     )
                   })}
                 </div>
-              </div>
-
-              {/* Ação de Teste Manual */}
-              <div className="flex flex-col gap-3 py-5 sm:flex-row sm:items-center sm:justify-between">
-                <div className="space-y-1">
-                  <span className="text-xs font-semibold text-fin-text">
-                    Testar envio de lembretes agora
-                  </span>
-                  <p className="text-xs text-fin-muted">
-                    Dispara uma verificação imediata para <strong>{effectiveRecipient}</strong> e
-                    registra a notificação no histórico abaixo.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handleTestReminders()}
-                  disabled={testingEmail}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-fin-border bg-white px-3.5 py-2 text-xs font-medium text-fin-text transition hover:bg-fin-surface hover:text-fin-primary disabled:opacity-50"
-                >
-                  {testingEmail ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      Enviando teste...
-                    </>
-                  ) : (
-                    <>
-                      <Send className="h-3.5 w-3.5" />
-                      Enviar lembrete agora
-                    </>
-                  )}
-                </button>
               </div>
             </div>
           </div>
