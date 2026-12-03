@@ -32,29 +32,6 @@ import { listEmailNotifications } from '@/services/emailNotifications'
 import { TourModal } from '@/components/finance/TourModal'
 import type { EmailNotification, UserSettings } from '@/types/finance'
 
-const DUE_DAYS_OPTIONS = [
-  {
-    days: 1,
-    title: '1 dia de antecedência',
-    desc: 'Alerta na véspera do vencimento (ideal para pagamentos rápidos via Pix)',
-  },
-  {
-    days: 3,
-    title: '3 dias de antecedência (recomendado)',
-    desc: 'Tempo hábil para agendar boletos e transferências sem risco de atraso',
-  },
-  {
-    days: 5,
-    title: '5 dias de antecedência',
-    desc: 'Maior folga para planejamento financeiro antes do vencimento',
-  },
-  {
-    days: 7,
-    title: '7 dias de antecedência',
-    desc: 'Visão semanal antecipada de todos os compromissos futuros',
-  },
-]
-
 export default function SettingsPage() {
   const { user } = useAuth()
   const { toast } = useToast()
@@ -63,9 +40,6 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false)
 
   // Estados locais do formulário
-  const [billsReminderEnabled, setBillsReminderEnabled] = useState(true)
-  const [billsReminderDays, setBillsReminderDays] = useState(3)
-  const [billsReminderHour, setBillsReminderHour] = useState(9)
   const [aiReportAutoEnabled, setAiReportAutoEnabled] = useState(true)
   const [aiReportNotifyEmail, setAiReportNotifyEmail] = useState(false)
   const [aiReportHour, setAiReportHour] = useState(9)
@@ -114,13 +88,6 @@ export default function SettingsPage() {
         const data = await getUserSettings()
         if (!mounted) return
         setSettings(data)
-        setBillsReminderEnabled(data.bills_reminder_enabled ?? true)
-        setBillsReminderDays(data.bills_reminder_days || 3)
-        setBillsReminderHour(
-          data.bills_reminder_hour !== undefined && data.bills_reminder_hour !== null
-            ? data.bills_reminder_hour
-            : 9,
-        )
         setAiReportAutoEnabled(data.ai_report_auto_enabled ?? true)
         setAiReportHour(
           data.ai_report_hour !== undefined && data.ai_report_hour !== null
@@ -186,9 +153,6 @@ export default function SettingsPage() {
     try {
       setSaving(true)
       const updated = await updateUserSettings(settings.id, {
-        bills_reminder_enabled: billsReminderEnabled,
-        bills_reminder_days: billsReminderDays,
-        bills_reminder_hour: billsReminderHour,
         ai_report_auto_enabled: aiReportAutoEnabled,
         ai_report_notify_email: aiReportNotifyEmail,
         ai_report_hour: aiReportHour,
@@ -393,151 +357,6 @@ export default function SettingsPage() {
                       Restaurar padrão
                     </button>
                   )}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* SEÇÃO 1: E-mails automáticos (Lembretes de contas a vencer) */}
-          <div className="fin-card p-6 sm:p-7">
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex items-start gap-3.5">
-                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-indigo-50 text-fin-primary">
-                  <Mail className="h-5 w-5" />
-                </span>
-                <div>
-                  <h2 className="text-base font-semibold text-fin-text sm:text-lg">
-                    Lembretes diários de contas a vencer
-                  </h2>
-                  <p className="text-sm text-fin-muted">
-                    Lembretes automáticos das suas contas pendentes e em atraso direto na caixa de
-                    entrada.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-6 divide-y divide-fin-border border-t border-fin-border">
-              {/* Toggle Principal de Contas */}
-              <div className="flex flex-col gap-4 py-5 sm:flex-row sm:items-center sm:justify-between">
-                <div className="max-w-xl space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-semibold text-fin-text">
-                      Lembrete diário de contas a vencer
-                    </span>
-                    <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-fin-primary">
-                      <Clock className="h-3 w-3" />
-                      Horário de Brasília: {String(billsReminderHour).padStart(2, '0')}:00
-                    </span>
-                  </div>
-                  <p className="text-xs text-fin-muted leading-relaxed">
-                    Quando ativado, o sistema envia diariamente um e-mail com a lista detalhada de
-                    todas as contas a pagar e receber que estão atrasadas ou prestes a vencer.
-                  </p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <Switch
-                    checked={billsReminderEnabled}
-                    onCheckedChange={setBillsReminderEnabled}
-                    aria-label="Ativar lembrete diário de contas"
-                  />
-                  <span className="text-xs font-medium text-fin-muted sm:hidden">
-                    {billsReminderEnabled ? 'Ativado' : 'Desativado'}
-                  </span>
-                </div>
-              </div>
-
-              {/* Seletor de Horário do Lembrete de Contas */}
-              <div
-                className={`py-5 border-t border-fin-border transition-opacity ${
-                  billsReminderEnabled ? 'opacity-100' : 'pointer-events-none opacity-40'
-                }`}
-              >
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="space-y-1">
-                    <span className="text-sm font-semibold text-fin-text flex items-center gap-2">
-                      <Clock className="h-4 w-4 text-fin-primary" />
-                      Horário do disparo diário (fuso de Brasília, UTC−3)
-                    </span>
-                    <p className="text-xs text-fin-muted">
-                      Escolha o melhor horário para receber o aviso matinal com suas contas do dia e
-                      a vencer.
-                    </p>
-                  </div>
-                  <div className="w-full sm:w-56">
-                    <select
-                      className="field font-medium"
-                      value={billsReminderHour}
-                      onChange={(e) => setBillsReminderHour(Number(e.target.value))}
-                      disabled={!billsReminderEnabled}
-                    >
-                      <option value={7}>07:00 (Início da manhã)</option>
-                      <option value={8}>08:00 (Manhã cedo)</option>
-                      <option value={9}>09:00 (Padrão recomendado)</option>
-                      <option value={10}>10:00 (Meio da manhã)</option>
-                      <option value={12}>12:00 (Almoço)</option>
-                      <option value={14}>14:00 (Início da tarde)</option>
-                      <option value={18}>18:00 (Fim de tarde)</option>
-                      <option value={20}>20:00 (Noite)</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-
-              {/* Seletor de Antecedência em Dias */}
-              <div
-                className={`py-5 border-t border-fin-border transition-opacity ${
-                  billsReminderEnabled ? 'opacity-100' : 'pointer-events-none opacity-40'
-                }`}
-              >
-                <div className="mb-3 space-y-1">
-                  <span className="text-sm font-semibold text-fin-text">
-                    Antecedência do lembrete
-                  </span>
-                  <p className="text-xs text-fin-muted">
-                    Defina quantos dias antes da data de vencimento uma conta começará a aparecer no
-                    e-mail.
-                  </p>
-                </div>
-
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {DUE_DAYS_OPTIONS.map((opt) => {
-                    const isSelected = billsReminderDays === opt.days
-                    return (
-                      <button
-                        key={opt.days}
-                        type="button"
-                        onClick={() => setBillsReminderDays(opt.days)}
-                        className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition ${
-                          isSelected
-                            ? 'border-fin-primary bg-[#F4F4FD] shadow-sm'
-                            : 'border-fin-border bg-white hover:border-fin-primary/40'
-                        }`}
-                      >
-                        <div
-                          className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border transition ${
-                            isSelected
-                              ? 'border-fin-primary bg-fin-primary text-white'
-                              : 'border-fin-border bg-white'
-                          }`}
-                        >
-                          {isSelected && <Check className="h-3 w-3 stroke-[3]" />}
-                        </div>
-                        <div className="min-w-0">
-                          <p
-                            className={`text-sm font-semibold ${
-                              isSelected ? 'text-fin-primary' : 'text-fin-text'
-                            }`}
-                          >
-                            {opt.title}
-                          </p>
-                          <p className="mt-0.5 text-xs text-fin-muted leading-relaxed">
-                            {opt.desc}
-                          </p>
-                        </div>
-                      </button>
-                    )
-                  })}
                 </div>
               </div>
             </div>
