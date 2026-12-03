@@ -1,12 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import {
-  ArrowDownRight,
-  ArrowUpRight,
-  CalendarCheck,
-  CheckCircle2,
-  Info,
-  Scale,
-} from 'lucide-react'
+import { CheckCircle2, Clock, Info, Scale } from 'lucide-react'
 
 import { useRealtime } from '@/hooks/use-realtime'
 import { MonthYearNav } from '@/components/finance/MonthYearNav'
@@ -16,15 +9,17 @@ import { listTransactions } from '@/services/transactions'
 import type { Transaction } from '@/types/finance'
 
 /**
- * Aba Início — comparação Previsto × Realizado do mês selecionado
+ * Aba Início — visão Previsto × Realizado do mês selecionado em QUATRO cards
  * (padrão: mês corrente; navegação permite qualquer mês de qualquer ano).
  *
- * Definições (mesmas janelas/regras do Dashboard, regra v0.0.21 de parcelas):
- * - Previsto para entrar  = receitas EM ABERTO do mês (a receber).
- * - Previsto para pagar   = despesas EM ABERTO do mês (a pagar; parcela conta só no mês do vencimento).
- * - Já recebido / já pago = lançamentos QUITADOS (pago/recebido) do mês — dinheiro que movimentou de fato.
+ * Os quatro valores (mesmas janelas/regras do Dashboard, regra v0.0.21 de parcelas):
+ * 1. Contas previstas         = despesas EM ABERTO do mês (a pagar).
+ * 2. Contas pagas             = despesas QUITADAS do mês (pago).
+ * 3. Recebimentos previstos   = receitas EM ABERTO do mês (a receber).
+ * 4. Recebimentos realizados  = receitas QUITADAS do mês (recebido).
  * - Sobra do mês anterior = acumulado realizado até o fim do mês anterior ao SELECIONADO
  *                           (receitas − despesas quitadas com data anterior ao mês exibido).
+ * - Os totais (previsto/real) continuam somando a sobra do mês anterior.
  * - Transferências ficam fora de todos os totais.
  */
 export default function InicioPage() {
@@ -84,6 +79,8 @@ export default function InicioPage() {
       aPagar,
       pendingReceberCount: openInMonth.filter((t) => t.type === 'receita').length,
       pendingPagarCount: openInMonth.filter((t) => t.type === 'despesa').length,
+      settledReceberCount: settledInMonth.filter((t) => t.type === 'receita').length,
+      settledPagarCount: settledInMonth.filter((t) => t.type === 'despesa').length,
       sobraAnterior,
       previstoEntrar: recebido + aReceber,
       previstoSair: pago + aPagar,
@@ -116,6 +113,46 @@ export default function InicioPage() {
         <MonthYearNav month={month} onChange={setMonth} />
       </section>
 
+      {/* Os QUATRO valores do mês */}
+      <section className="grid gap-4 sm:grid-cols-2" aria-label="Resumo do mês em quatro valores">
+        <StatCard
+          icon={<Clock className="h-5 w-5" />}
+          label="Contas previstas"
+          value={aPagar}
+          valuePrefix="−"
+          tone="despesa"
+          realized={false}
+          countText={`${summary.pendingPagarCount} lançamento(s) em aberto`}
+        />
+        <StatCard
+          icon={<CheckCircle2 className="h-5 w-5" />}
+          label="Contas pagas"
+          value={pago}
+          valuePrefix="−"
+          tone="despesa"
+          realized={true}
+          countText={`${summary.settledPagarCount} lançamento(s) quitado(s)`}
+        />
+        <StatCard
+          icon={<Clock className="h-5 w-5" />}
+          label="Recebimentos previstos"
+          value={aReceber}
+          valuePrefix="+"
+          tone="receita"
+          realized={false}
+          countText={`${summary.pendingReceberCount} lançamento(s) em aberto`}
+        />
+        <StatCard
+          icon={<CheckCircle2 className="h-5 w-5" />}
+          label="Recebimentos realizados"
+          value={recebido}
+          valuePrefix="+"
+          tone="receita"
+          realized={true}
+          countText={`${summary.settledReceberCount} lançamento(s) recebido(s)`}
+        />
+      </section>
+
       <section className="grid gap-5 xl:grid-cols-2">
         {/* Bloco PREVISTO */}
         <article className="fin-card animate-fade-up stagger-1 overflow-hidden border-indigo-100 bg-gradient-to-b from-indigo-50/40 via-white to-white shadow-sm">
@@ -125,32 +162,24 @@ export default function InicioPage() {
             </span>
             <div>
               <h2 className="section-title">Previsto</h2>
-              <p className="mt-0.5 text-xs text-fin-muted">Tudo que está projetado para o mês</p>
+              <p className="mt-0.5 text-xs text-fin-muted">
+                Total do mês (recebido/a receber, pago/a pagar)
+              </p>
             </div>
           </div>
 
           <div className="space-y-4 px-5 py-5 sm:px-6">
-            <SummaryRow
-              icon={<ArrowDownRight className="h-4 w-4" />}
-              label="Previsto para entrar"
+            <MiniRow
+              label="Total a receber do mês"
               value={previstoEntrar}
               tone="success"
-              hint={
-                aReceber > 0
-                  ? `Inclui ${brl.format(aReceber)} em ${summary.pendingReceberCount} lançamento(s) em aberto`
-                  : undefined
-              }
+              hint={`${brl.format(recebido)} recebido(s) + ${brl.format(aReceber)} em aberto`}
             />
-            <SummaryRow
-              icon={<ArrowUpRight className="h-4 w-4" />}
-              label="Despesas previstas para pagar"
+            <MiniRow
+              label="Total a pagar do mês"
               value={previstoSair}
               tone="danger"
-              hint={
-                aPagar > 0
-                  ? `Inclui ${brl.format(aPagar)} em ${summary.pendingPagarCount} lançamento(s) em aberto`
-                  : undefined
-              }
+              hint={`${brl.format(pago)} pago(s) + ${brl.format(aPagar)} em aberto`}
             />
 
             <div className="flex items-center justify-between rounded-xl bg-fin-surface/70 px-4 py-3 text-sm">
@@ -184,19 +213,6 @@ export default function InicioPage() {
           </div>
 
           <div className="space-y-4 px-5 py-5 sm:px-6">
-            <SummaryRow
-              icon={<ArrowDownRight className="h-4 w-4" />}
-              label="Receitas já recebidas"
-              value={recebido}
-              tone="success"
-            />
-            <SummaryRow
-              icon={<ArrowUpRight className="h-4 w-4" />}
-              label="Valores já pagos"
-              value={pago}
-              tone="danger"
-            />
-
             <div className="rounded-xl bg-fin-surface/70 px-4 py-3 text-sm">
               <div className="flex items-center justify-between">
                 <span className="text-fin-muted">Sobra de {monthTitle(shiftMonth(month, -1))}</span>
@@ -256,14 +272,72 @@ export default function InicioPage() {
   )
 }
 
-function SummaryRow({
+function StatCard({
   icon,
+  label,
+  value,
+  valuePrefix,
+  countText,
+  tone,
+  realized,
+}: {
+  icon: ReactNode
+  label: string
+  value: number
+  valuePrefix: '+' | '−'
+  countText: string
+  tone: 'receita' | 'despesa'
+  realized: boolean
+}) {
+  const toneText = tone === 'receita' ? 'text-emerald-700' : 'text-rose-700'
+  const cardClass = realized
+    ? tone === 'receita'
+      ? 'animate-fade-up stagger-2 border-emerald-200 bg-gradient-to-b from-emerald-50/60 via-white to-white'
+      : 'animate-fade-up stagger-2 border-rose-200 bg-gradient-to-b from-rose-50/60 via-white to-white'
+    : 'animate-fade-up stagger-1 border-dashed border-slate-300 bg-slate-50/70'
+
+  const badgeClass = realized
+    ? `rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+        tone === 'receita'
+          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+          : 'border-rose-200 bg-rose-50 text-rose-700'
+      }`
+    : 'rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-fin-muted'
+
+  const iconClass = realized
+    ? tone === 'receita'
+      ? 'bg-emerald-100 text-emerald-700'
+      : 'bg-rose-100 text-rose-700'
+    : 'border border-slate-200 bg-white text-fin-muted'
+
+  return (
+    <article className={`fin-card overflow-hidden shadow-sm ${cardClass}`}>
+      <div className="flex items-center gap-3 border-b border-fin-border/70 px-5 py-3.5">
+        <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ${iconClass}`}>
+          {icon}
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-sm font-semibold text-fin-text">{label}</h2>
+        </div>
+        <span className={badgeClass}>{realized ? 'Realizado' : 'Previsto'}</span>
+      </div>
+      <div className="px-5 py-4">
+        <p className={`text-2xl font-extrabold tracking-[-.02em] ${toneText}`}>
+          <span className="mr-0.5 opacity-70">{valuePrefix}</span>
+          {brl.format(value)}
+        </p>
+        <p className="mt-1 text-xs text-fin-muted">{countText}</p>
+      </div>
+    </article>
+  )
+}
+
+function MiniRow({
   label,
   value,
   tone,
   hint,
 }: {
-  icon: ReactNode
   label: string
   value: number
   tone: 'success' | 'danger'
@@ -271,18 +345,9 @@ function SummaryRow({
 }) {
   return (
     <div className="flex items-start justify-between gap-3">
-      <div className="flex items-center gap-2.5">
-        <span
-          className={`grid h-8 w-8 place-items-center rounded-lg ${
-            tone === 'success' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
-          }`}
-        >
-          {icon}
-        </span>
-        <div>
-          <p className="text-sm font-medium text-fin-text">{label}</p>
-          {hint && <p className="mt-0.5 text-[11px] text-fin-muted">{hint}</p>}
-        </div>
+      <div>
+        <p className="text-sm font-medium text-fin-text">{label}</p>
+        {hint && <p className="mt-0.5 text-[11px] text-fin-muted">{hint}</p>}
       </div>
       <strong
         className={`shrink-0 text-[15px] font-bold ${
@@ -355,6 +420,18 @@ function InicioSkeleton() {
         <div className="skeleton h-8 w-40" />
         <div className="skeleton h-4 w-72" />
       </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {[0, 1, 2, 3].map((index) => (
+          <div key={index} className="fin-card p-5">
+            <div className="flex items-center gap-3">
+              <div className="skeleton h-9 w-9 rounded-lg" />
+              <div className="skeleton h-4 w-36" />
+            </div>
+            <div className="skeleton mt-4 h-8 w-28" />
+            <div className="skeleton mt-2 h-3 w-40" />
+          </div>
+        ))}
+      </div>
       <div className="grid gap-5 xl:grid-cols-2">
         {[0, 1].map((index) => (
           <div key={index} className="fin-card p-6">
@@ -369,7 +446,6 @@ function InicioSkeleton() {
               <div className="skeleton h-10 w-full rounded-xl" />
               <div className="skeleton h-10 w-full rounded-xl" />
               <div className="skeleton h-14 w-full rounded-xl" />
-              <div className="skeleton h-20 w-full rounded-xl" />
             </div>
           </div>
         ))}
