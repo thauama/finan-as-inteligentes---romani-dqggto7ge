@@ -29,6 +29,9 @@ routerAdd(
     const categoryId = String(body.category_id || '').trim()
     const accountId = String(body.account_id || '').trim()
     const installments = Number(body.installments)
+    // Status inicial das parcelas: em_aberto (default) ou quitado, conforme o
+    // usuário escolher no modal — nunca gravamos outro valor.
+    var status = body.status === 'pago' || body.status === 'recebido' ? body.status : 'em_aberto'
 
     if (!description) {
       return e.badRequestError('Informe uma descrição.')
@@ -125,6 +128,9 @@ routerAdd(
         record.set('date', addMonths(date, n - 1) + ' 12:00:00.000Z')
         if (categoryId) record.set('category', categoryId)
         record.set('notes', 'Parcelamento manual — parcela ' + n + '/' + installments)
+        // Parcelas nascem EM ABERTO (previstas): só contam como realizadas no
+        // mês do vencimento quando o usuário marca pago/recebido (regra v0.0.21).
+        record.set('status', status)
         txApp.save(record)
         created++
       }

@@ -1,6 +1,7 @@
 import pb from '@/lib/pocketbase/client'
 import { escapeFilter } from '@/lib/format'
-import type { Transaction, TransactionInput } from '@/types/finance'
+import type { Transaction, TransactionInput, TransactionStatus } from '@/types/finance'
+import { TRANSFER_TYPE } from '@/lib/transactionTypes'
 
 export function listTransactions(filter = '', sort = '-date') {
   return pb.collection<Transaction>('transactions').getFullList({
@@ -28,6 +29,7 @@ function toPayload(input: RegularTransactionInput) {
   form.set('category', input.category)
   form.set('account', input.account)
   form.set('notes', input.notes || '')
+  form.set('status', input.status || (input.type === 'receita' ? 'recebido' : 'pago'))
   form.set('user', pb.authStore.record!.id)
   if (input.attachment) form.set('attachment', input.attachment)
   return form
@@ -45,6 +47,14 @@ export function updateTransaction(id: string, input: RegularTransactionInput) {
     .update(id, toPayload(input), { expand: 'category,account' })
 }
 
+/**
+ * Alterna apenas o status de quitação (badge Pago/Recebido vs Em aberto) —
+ * update parcial via SDK, sem reenviar o restante do registro.
+ */
+export async function updateTransactionStatus(id: string, status: TransactionStatus) {
+  return pb.collection<Transaction>('transactions').update(id, { status })
+}
+
 export function deleteTransaction(id: string) {
   return pb.collection('transactions').delete(id)
 }
@@ -59,3 +69,6 @@ export function countTransactionsForCategory(categoryId: string) {
     filter: `category = '${escapeFilter(categoryId)}'`,
   })
 }
+
+// TRANSFER_TYPE é reexportado para compatibilidade com importações existentes.
+export { TRANSFER_TYPE }

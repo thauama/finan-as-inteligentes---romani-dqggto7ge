@@ -158,7 +158,11 @@ routerAdd(
       for (let i = 0; i < prepared.length; i++) {
         const item = prepared[i]
 
-        const createRecord = function (description, date, note) {
+        // Status: lançamento simples ou parcela ATUAL já veio lançada na fatura
+        // (quitada); parcelas FUTURAS nascem em aberto (regra v0.0.21 — só
+        // contam como realizadas no mês do vencimento).
+        const settledStatus = item.type === 'receita' ? 'recebido' : 'pago'
+        const createRecord = function (description, date, note, status) {
           const record = new Record(collection)
           record.set('user', userId)
           record.set('account', accountId)
@@ -168,12 +172,13 @@ routerAdd(
           record.set('date', date + ' 12:00:00.000Z')
           record.set('category', item.category_id)
           record.set('notes', note)
+          record.set('status', status || settledStatus)
           txApp.save(record)
           createdCount++
         }
 
         if (!item.inst_total) {
-          createRecord(item.description, item.date, 'Importado por PDF')
+          createRecord(item.description, item.date, 'Importado por PDF', settledStatus)
           continue
         }
 
@@ -196,6 +201,7 @@ routerAdd(
             withInstallmentNumber(item.description, n, item.inst_total) + suffix,
             addMonths(item.date, n - item.inst_current),
             'Importado por PDF — parcela ' + n + '/' + item.inst_total,
+            'em_aberto',
           )
           futureCount++
         }

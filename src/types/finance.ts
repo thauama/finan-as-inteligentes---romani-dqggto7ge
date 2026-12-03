@@ -1,9 +1,10 @@
 import type { RecordModel } from 'pocketbase'
 
+import type { TransactionStatus } from '@/lib/transactionTypes'
+
 export type TransactionType = 'receita' | 'despesa' | 'transferencia'
 export type AccountType = 'carteira' | 'banco' | 'cartao'
-export type BillDirection = 'pagar' | 'receber'
-export type BillStatus = 'em_aberto' | 'pago' | 'atrasado'
+export type { TransactionStatus }
 
 export interface Account extends RecordModel {
   name: string
@@ -21,8 +22,6 @@ export interface Category extends RecordModel {
   user: string
 }
 
-export type TransactionStatus = 'pago' | 'recebido' | 'em_aberto'
-
 export interface Transaction extends RecordModel {
   description: string
   amount: number
@@ -39,23 +38,6 @@ export interface Transaction extends RecordModel {
     category?: Category
     account?: Account
     destination_account?: Account
-  }
-}
-
-export interface Bill extends RecordModel {
-  description: string
-  amount: number
-  direction: BillDirection
-  due_date: string
-  status: BillStatus
-  category?: string
-  account?: string
-  transaction?: string
-  user: string
-  expand?: {
-    category?: Category
-    account?: Account
-    transaction?: Transaction
   }
 }
 
@@ -127,16 +109,7 @@ export interface TransactionInput {
   destination_account?: string
   notes?: string
   attachment?: File | null
-}
-
-export interface BillInput {
-  description: string
-  amount: number
-  direction: BillDirection
-  due_date: string
-  status: BillStatus
-  category?: string
-  account?: string
+  status?: TransactionStatus
 }
 
 export interface Budget extends RecordModel {

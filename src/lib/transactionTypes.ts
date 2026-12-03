@@ -23,6 +23,19 @@ export function isTransfer(transaction: Pick<Transaction, 'type'>): boolean {
 }
 
 /**
+ * Rótulo do badge de status, respeitando o tipo: despesa/transferência →
+ * "Pago", receita → "Recebido"; alternativa "Em aberto".
+ */
+export function transactionStatusLabel(
+  status: TransactionStatus | undefined,
+  type: Transaction['type'],
+): string {
+  if (status === 'em_aberto') return 'Em aberto'
+  if (type === 'receita') return 'Recebido'
+  return 'Pago'
+}
+
+/**
  * Rótulo de tipo para listagens/CSV: Receita, Despesa ou Transferência.
  */
 export function transactionTypeLabel(

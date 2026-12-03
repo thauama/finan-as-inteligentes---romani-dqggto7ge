@@ -47,12 +47,19 @@ import { getCategoryDescendantIds, isTransactionInCategory } from '@/lib/categor
 import { brl, currentMonth, formatDate } from '@/lib/format'
 import { exportTransactionsToCsv } from '@/lib/exportCsv'
 import { ArrowLeftRight } from 'lucide-react'
-import { isTransfer, transferAccountsLabel } from '@/lib/transactionTypes'
+import {
+  isTransactionSettled,
+  isTransfer,
+  transactionStatusLabel,
+  transferAccountsLabel,
+} from '@/lib/transactionTypes'
 import {
   deleteTransaction,
   listTransactions,
   transactionAttachmentUrl,
+  updateTransactionStatus,
 } from '@/services/transactions'
+import type { TransactionStatus } from '@/lib/transactionTypes'
 import { isSessionExpiredError } from '@/lib/pocketbase/sessionExpiry'
 import { SessionExpiryPanel } from '@/components/finance/SessionExpiryPanel'
 import type { Account, Transaction, TransactionType } from '@/types/finance'
@@ -92,6 +99,8 @@ export default function TransactionsPage() {
   const sort = params.get('ordem') || '-date'
   const page = Math.max(1, Number(params.get('pagina') || '1'))
   const parentFilter = params.get('parent') || ''
+  /** Filtro de quitação via URL (?status=em_aberto) — usado pelo sino do layout. */
+  const statusFilter = params.get('status') || ''
 
   const reload = useCallback(async () => {
     setLoading(true)
@@ -132,6 +141,11 @@ export default function TransactionsPage() {
 
     return transactions.filter((transaction) => {
       if (tab !== 'todas' && transaction.type !== tab) return false
+
+      // Filtro de status via URL: 'em_aberto' mostra só o que ainda não quitou.
+      // ('pago' também é aceito — mostra o que está quitado.)
+      if (statusFilter === 'em_aberto' && isTransactionSettled(transaction)) return false
+      if (statusFilter === 'pago' && !isTransactionSettled(transaction)) return false
 
       if (normalizedQuery) {
         const descMatch = transaction.description
@@ -189,6 +203,7 @@ export default function TransactionsPage() {
     month,
     start,
     end,
+    statusFilter,
   ])
 
   const sorted = useMemo(
@@ -245,6 +260,35 @@ export default function TransactionsPage() {
     }
   }
 
+  /** Alterna o status pago/recebido vs em aberto direto do badge na lista. */
+  async function toggleStatus(item: Transaction) {
+    const next: TransactionStatus = isTransactionSettled(item)
+      ? 'em_aberto'
+      : item.type === 'receita'
+        ? 'recebido'
+        : 'pago'
+    // Atualização otimista na lista aberta
+    setTransactions((current) =>
+      current.map((t) => (t.id === item.id ? { ...t, status: next } : t)),
+    )
+    try {
+      await updateTransactionStatus(item.id, next)
+      toast({
+        title: next === 'em_aberto' ? 'Marcado como em aberto' : 'Marcado como quitado',
+      })
+    } catch (error) {
+      if (isSessionExpiredError(error)) {
+        setDeleteAuthError(true)
+      } else {
+        toast({ variant: 'destructive', title: 'Não foi possível atualizar o status' })
+      }
+      // Reverte a otimização
+      setTransactions((current) =>
+        current.map((t) => (t.id === item.id ? { ...t, status: item.status } : t)),
+      )
+    }
+  }
+
   /** Exclusão em bloco: todos os lançamentos do grupo de parcelas. */
   async function confirmGroupDelete() {
     if (!groupDeleting) return
@@ -273,7 +317,9 @@ export default function TransactionsPage() {
     }
   }
 
-  const hasFilters = Boolean(query || category || parentFilter || account || month || start || end)
+  const hasFilters = Boolean(
+    query || category || parentFilter || account || month || start || end || statusFilter,
+  )
 
   /** Abre a edição individual — sempre limpa o modo de grupo residual. */
   function openEdit(transaction: Transaction | null) {
@@ -434,6 +480,16 @@ export default function TransactionsPage() {
             <option value="-amount">Maior valor</option>
             <option value="amount">Menor valor</option>
           </select>
+          <select
+            className="field"
+            value={statusFilter}
+            onChange={(event) => updateParam('status', event.target.value)}
+            aria-label="Filtrar por status"
+          >
+            <option value="">Todos os status</option>
+            <option value="em_aberto">Em aberto</option>
+            <option value="pago">Pago / Recebido</option>
+          </select>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-fin-border pt-3">
           <span className="flex items-center gap-2 text-xs font-semibold text-fin-muted">
@@ -482,6 +538,7 @@ export default function TransactionsPage() {
                 <th className="px-5 py-3 font-semibold">Categoria</th>
                 <th className="px-5 py-3 font-semibold">Conta</th>
                 <th className="px-5 py-3 text-right font-semibold">Valor</th>
+                <th className="px-3 py-3 font-semibold">Status</th>
                 <th className="w-14 px-3 py-3" />
               </tr>
             </thead>
@@ -512,6 +569,7 @@ export default function TransactionsPage() {
                           })
                       : undefined
                   }
+                  onToggleStatus={() => void toggleStatus(transaction)}
                 />
               ))}
             </tbody>
@@ -544,6 +602,7 @@ export default function TransactionsPage() {
                       })
                   : undefined
               }
+              onToggleStatus={() => void toggleStatus(transaction)}
             />
           ))}
         </div>
@@ -559,7 +618,7 @@ export default function TransactionsPage() {
             </h2>
             <p className="mt-1 max-w-sm text-xs text-fin-muted">
               {hasFilters
-                ? 'Tente alterar ou limpar os filtros de busca, categoria, conta ou período.'
+                ? 'Tente alterar ou limpar os filtros de busca, categoria, conta, status ou período.'
                 : 'Cadastre sua primeira receita ou despesa para acompanhar seu fluxo financeiro.'}
             </p>
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
@@ -758,6 +817,40 @@ export default function TransactionsPage() {
   )
 }
 
+function StatusBadge({
+  status,
+  type,
+  onToggle,
+}: {
+  status?: TransactionStatus
+  type: TransactionType
+  onToggle: () => void
+}) {
+  const open = status === 'em_aberto'
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      title={
+        open
+          ? 'Em aberto — clique para marcar como pago/recebido'
+          : 'Quitado — clique para reabrir (em aberto)'
+      }
+      className={cn(
+        'inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-fin-primary',
+        open
+          ? 'bg-amber-100 text-amber-800 hover:bg-amber-200'
+          : type === 'receita'
+            ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+            : 'bg-sky-100 text-sky-800 hover:bg-sky-200',
+      )}
+    >
+      <i className={cn('h-1.5 w-1.5 rounded-full', open ? 'bg-amber-500' : 'bg-current')} />
+      {transactionStatusLabel(status, type)}
+    </button>
+  )
+}
+
 function TransactionRow({
   transaction,
   accountsById,
@@ -766,6 +859,7 @@ function TransactionRow({
   onPreview,
   onEditGroup,
   onDeleteGroup,
+  onToggleStatus,
 }: {
   transaction: Transaction
   accountsById: Map<string, Account>
@@ -774,6 +868,7 @@ function TransactionRow({
   onPreview: () => void
   onEditGroup?: () => void
   onDeleteGroup?: () => void
+  onToggleStatus?: () => void
 }) {
   const category = transaction.expand?.category
   const transfer = isTransfer(transaction)
@@ -835,6 +930,13 @@ function TransactionRow({
         {brl.format(transaction.amount)}
       </td>
       <td className="px-3 py-4">
+        <StatusBadge
+          status={transaction.status}
+          type={transaction.type}
+          onToggle={() => onToggleStatus?.()}
+        />
+      </td>
+      <td className="px-3 py-4">
         <ActionMenu
           onEdit={onEdit}
           onDelete={onDelete}
@@ -854,6 +956,7 @@ function TransactionCard({
   onPreview,
   onEditGroup,
   onDeleteGroup,
+  onToggleStatus,
 }: {
   transaction: Transaction
   accountsById: Map<string, Account>
@@ -862,6 +965,7 @@ function TransactionCard({
   onPreview: () => void
   onEditGroup?: () => void
   onDeleteGroup?: () => void
+  onToggleStatus?: () => void
 }) {
   const transfer = isTransfer(transaction)
   const transferLabel = transferAccountsLabel(transaction, accountsById)
@@ -918,6 +1022,13 @@ function TransactionCard({
                 <Paperclip className="h-3.5 w-3.5" />
                 Comprovante
               </button>
+            )}
+            {onToggleStatus && (
+              <StatusBadge
+                status={transaction.status}
+                type={transaction.type}
+                onToggle={onToggleStatus}
+              />
             )}
             <div className="ml-auto">
               <ActionMenu

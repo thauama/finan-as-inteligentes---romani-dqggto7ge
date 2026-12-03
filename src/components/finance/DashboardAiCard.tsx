@@ -1,13 +1,13 @@
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowRight, Bot, BrainCircuit, CornerDownLeft, FileText, Sparkles } from 'lucide-react'
-import type { AiReport, Bill, Category, Transaction } from '@/types/finance'
+import type { AiReport, Category, Transaction } from '@/types/finance'
 import { brl, daysUntil, monthTitle } from '@/lib/format'
+import { isTransactionSettled } from '@/lib/transactionTypes'
 
 interface DashboardAiCardProps {
   currentMonthKey: string
   transactions: Transaction[]
-  bills: Bill[]
   categories: Category[]
   aiReport: AiReport | null
   loadingReport?: boolean
@@ -21,7 +21,6 @@ interface ContextualSuggestion {
 export function DashboardAiCard({
   currentMonthKey,
   transactions,
-  bills,
   categories,
   aiReport,
   loadingReport,
@@ -65,27 +64,27 @@ export function DashboardAiCard({
     })
   }
 
-  // 2. Contas a vencer na semana ou em atraso
-  const pendingBills = bills.filter((b) => b.status === 'em_aberto' || b.status === 'atrasado')
-  const overdueBills = pendingBills.filter(
-    (b) => b.status === 'atrasado' || daysUntil(b.due_date) < 0,
+  // 2. Lançamentos em aberto (previstos) — vencidos ou a vencer nos próximos 7 dias
+  const openItems = transactions.filter(
+    (t) => t.type !== 'transferencia' && !isTransactionSettled(t),
   )
-  const weekBills = pendingBills.filter((b) => {
-    const d = daysUntil(b.due_date)
+  const overdueItems = openItems.filter((t) => daysUntil(t.date) < 0)
+  const weekItems = openItems.filter((t) => {
+    const d = daysUntil(t.date)
     return d >= 0 && d <= 7
   })
 
-  if (overdueBills.length > 0) {
-    const totalOverdue = overdueBills.reduce((acc, b) => acc + b.amount, 0)
+  if (overdueItems.length > 0) {
+    const totalOverdue = overdueItems.reduce((acc, t) => acc + t.amount, 0)
     suggestions.push({
-      label: `${overdueBills.length} conta(s) atrasada(s) (${brl.format(totalOverdue)})`,
-      prompt: `Tenho ${overdueBills.length} conta(s) em atraso somando ${brl.format(totalOverdue)}. Me dê um plano para regularizar meus pagamentos prioritários.`,
+      label: `${overdueItems.length} lançamento(s) em aberto vencido(s) (${brl.format(totalOverdue)})`,
+      prompt: `Tenho ${overdueItems.length} lançamento(s) em aberto com data já passada somando ${brl.format(totalOverdue)}. Me dê um plano para regularizar esses pagamentos prioritários.`,
     })
-  } else if (weekBills.length > 0) {
-    const totalWeek = weekBills.reduce((acc, b) => acc + b.amount, 0)
+  } else if (weekItems.length > 0) {
+    const totalWeek = weekItems.reduce((acc, t) => acc + t.amount, 0)
     suggestions.push({
-      label: `Contas a vencer nos próximos 7 dias (${brl.format(totalWeek)})`,
-      prompt: `Quais são minhas contas a vencer nesta semana (total de ${brl.format(totalWeek)}) e terei saldo suficiente para cobri-las?`,
+      label: `Lançamentos em aberto para os próximos 7 dias (${brl.format(totalWeek)})`,
+      prompt: `Quais são meus lançamentos em aberto com vencimento nesta semana (total de ${brl.format(totalWeek)}) e terei saldo suficiente para cobri-los?`,
     })
   }
 

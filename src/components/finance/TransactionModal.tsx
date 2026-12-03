@@ -22,7 +22,13 @@ import { updateInstallmentGroup } from '@/lib/installmentGroupService'
 import { stripInstallmentSuffix as stripSuffix } from '@/lib/installments'
 import { createInstallmentTransactions } from '@/services/installments'
 import { isTransfer as transactionIsTransfer } from '@/lib/transactionTypes'
-import type { Account, Transaction, TransactionInput, TransactionType } from '@/types/finance'
+import type {
+  Account,
+  Transaction,
+  TransactionInput,
+  TransactionStatus,
+  TransactionType,
+} from '@/types/finance'
 import { CategoryTreeSelect } from '@/components/finance/CategoryTreeSelect'
 import { cn } from '@/lib/utils'
 
@@ -74,6 +80,7 @@ const initialInput = (type: TransactionType): TransactionInput => ({
   account: '',
   notes: '',
   attachment: null,
+  status: 'em_aberto',
 })
 
 const initialInstallment = (): InstallmentDraft => ({ count: 1 })
@@ -126,6 +133,7 @@ export function TransactionModal({
         destination_account: transaction.destination_account || '',
         notes: transaction.notes || '',
         attachment: null,
+        status: transaction.status || 'em_aberto',
       })
       groupInitial.current = groupMode
         ? {
@@ -252,6 +260,7 @@ export function TransactionModal({
             category_id: form.category,
             account_id: form.account,
             installments: installment.count,
+            status: form.status || 'em_aberto',
           })
           onSaved?.({ ...form, id: '', type: form.type } as unknown as Transaction)
           onOpenChange(false)
@@ -474,6 +483,27 @@ export function TransactionModal({
                 </Field>
               )}
             </>
+          )}
+
+          {!isTransfer && !groupMode && (
+            <Field label="Status" error={errors.status}>
+              <select
+                className="field"
+                value={form.status || 'em_aberto'}
+                onChange={(event) => set('status', event.target.value as TransactionStatus)}
+              >
+                <option value="em_aberto">
+                  Em aberto — ainda não {form.type === 'receita' ? 'recebi' : 'paguei'}
+                </option>
+                <option value={form.type === 'receita' ? 'recebido' : 'pago'}>
+                  {form.type === 'receita' ? 'Recebido' : 'Pago'}
+                </option>
+              </select>
+              <span className="mt-1.5 block text-xs text-fin-muted">
+                Em aberto entra na Previsão; {form.type === 'receita' ? 'recebido' : 'pago'} conta
+                como realizado.
+              </span>
+            </Field>
           )}
 
           {!groupMode && (

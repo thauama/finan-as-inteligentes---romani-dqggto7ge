@@ -13,6 +13,8 @@ export interface InstallmentTransactionInput {
   account_id: string
   /** Número de parcelas (2 a 48). */
   installments: number
+  /** Status inicial das parcelas (default: em_aberto — previsto até quitar). */
+  status?: string
 }
 
 export interface InstallmentTransactionResult {
@@ -43,6 +45,7 @@ export async function createInstallmentTransactions(
           category_id: input.category_id || '',
           account_id: input.account_id,
           installments: input.installments,
+          status: input.status || 'em_aberto',
         },
       },
     )
