@@ -10,7 +10,8 @@ import {
 } from '@/components/ui/dialog'
 import { useFinance } from '@/contexts/FinanceContext'
 import { extractFieldErrors, getErrorMessage, type FieldErrors } from '@/lib/pocketbase/errors'
-import { todayInput, toDateInput } from '@/lib/format'
+import { todayInput, toDateInput, brl, formatDate } from '@/lib/format'
+import { ClientResponseError } from 'pocketbase'
 import {
   createTransaction,
   updateTransaction,
@@ -19,6 +20,7 @@ import {
 import { createTransfer, updateTransfer } from '@/services/transfers'
 import { updateInstallmentGroup } from '@/lib/installmentGroupService'
 import { stripInstallmentSuffix as stripSuffix } from '@/lib/installments'
+import { createInstallmentTransactions } from '@/services/installments'
 import { isTransfer as transactionIsTransfer } from '@/lib/transactionTypes'
 import type { Account, Transaction, TransactionInput, TransactionType } from '@/types/finance'
 import { CategoryTreeSelect } from '@/components/finance/CategoryTreeSelect'
@@ -59,6 +61,10 @@ interface TransactionModalProps {
   onGroupSaved?: (updated: number) => void
 }
 
+interface InstallmentDraft {
+  count: number
+}
+
 const initialInput = (type: TransactionType): TransactionInput => ({
   type,
   description: '',
@@ -69,6 +75,16 @@ const initialInput = (type: TransactionType): TransactionInput => ({
   notes: '',
   attachment: null,
 })
+
+const initialInstallment = (): InstallmentDraft => ({ count: 1 })
+
+/** Divide o valor TOTAL em parcelas (centavos; o resto vai na 1ª). */
+export function splitInstallmentAmount(total: number, installments: number): number[] {
+  const totalCents = Math.round(total * 100)
+  const base = Math.floor(totalCents / installments)
+  const remainder = totalCents - base * installments
+  return Array.from({ length: installments }, (_, i) => (base + (i === 0 ? remainder : 0)) / 100)
+}
 
 export function TransactionModal({
   open,
@@ -86,9 +102,12 @@ export function TransactionModal({
   const [saving, setSaving] = useState(false)
   const [dragging, setDragging] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
+  const [installment, setInstallment] = useState<InstallmentDraft>(initialInstallment)
   const isTransfer = form.type === 'transferencia'
   const editingTransfer = Boolean(transaction && transactionIsTransfer(transaction))
   const groupMode = Boolean(groupEdit && groupEdit.ids.length > 0 && transaction)
+  const canInstallment = !isTransfer && !transaction && !groupMode
+  const parcelado = canInstallment && installment.count > 1
   /** Snapshot do clique: só o que o usuário mudou de verdade vai para o grupo. */
   const groupInitial = useRef<{ amount: number; category: string; account: string } | null>(null)
 
@@ -118,6 +137,7 @@ export function TransactionModal({
     } else {
       setForm(initialInput(defaultType))
       groupInitial.current = null
+      setInstallment(initialInstallment())
     }
   }, [open, transaction, defaultType, groupMode])
 
@@ -223,11 +243,23 @@ export function TransactionModal({
           })
         }
       } else {
+        if (parcelado) {
+          await createInstallmentTransactions({
+            description: form.description,
+            amount: form.amount,
+            type: form.type as 'receita' | 'despesa',
+            date: form.date,
+            category_id: form.category,
+            account_id: form.account,
+            installments: installment.count,
+          })
+          onSaved?.({ ...form, id: '', type: form.type } as unknown as Transaction)
+          onOpenChange(false)
+          return
+        }
+        // Aqui o tipo nunca é transferência (rota dedicada acima) — o cast é seguro.
         saved = transaction
-          ? await updateTransaction(transaction.id, {
-              ...form,
-              type: form.type as 'receita' | 'despesa',
-            })
+          ? await updateTransaction(transaction.id, form as RegularTransactionInput)
           : await createTransaction(form as RegularTransactionInput)
       }
       saved = normalizeTransferRecord(saved, accounts)
@@ -413,6 +445,34 @@ export function TransactionModal({
                   ))}
                 </select>
               </Field>
+
+              {canInstallment && (
+                <Field label="Parcelar em" error={errors.installments}>
+                  <div className="flex items-center gap-2">
+                    <select
+                      className="field"
+                      value={String(installment.count)}
+                      onChange={(event) => setInstallment({ count: Number(event.target.value) })}
+                    >
+                      {Array.from({ length: 48 }, (_, i) => i + 1).map((n) => (
+                        <option key={n} value={n}>
+                          {n === 1 ? '1 — sem parcelamento' : `${n}x mensais`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {parcelado && form.amount > 0 && (
+                    <span className="mt-1.5 block text-xs text-fin-muted">
+                      {installment.count} lançamentos mensais de{' '}
+                      <strong className="text-fin-text">
+                        {brl.format(splitInstallmentAmount(form.amount, installment.count)[0])}
+                      </strong>{' '}
+                      a partir de {formatDate(form.date)} — o restante entra na Previsão de
+                      parcelas.
+                    </span>
+                  )}
+                </Field>
+              )}
             </>
           )}
 

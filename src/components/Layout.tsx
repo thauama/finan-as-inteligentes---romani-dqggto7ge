@@ -348,10 +348,12 @@ function AppShell() {
         open={transactionOpen}
         onOpenChange={setTransactionOpen}
         defaultType={defaultType}
-        onSaved={() =>
+        onSaved={(saved) =>
           toast({
-            title: 'Lançamento salvo',
-            description: 'Seu saldo foi atualizado em tempo real.',
+            title: saved.id ? 'Lançamento salvo' : 'Parcelamento criado',
+            description: saved.id
+              ? 'Seu saldo foi atualizado em tempo real.'
+              : 'Todas as parcelas foram criadas — as futuras entram na Previsão de parcelas.',
           })
         }
       />

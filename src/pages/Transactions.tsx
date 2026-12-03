@@ -649,6 +649,17 @@ export default function TransactionsPage() {
           })
         }}
         onSaved={(saved) => {
+          if (!saved.id) {
+            // Parcelamento: a rota cria todas as parcelas de uma vez.
+            void reload()
+            toast({
+              title: 'Parcelamento criado',
+              description:
+                'Todos os lançamentos foram criados — as parcelas futuras entram na Previsão de parcelas.',
+            })
+            setEditing(null)
+            return
+          }
           setTransactions((current) =>
             editing
               ? current.map((item) => (item.id === saved.id ? saved : item))
