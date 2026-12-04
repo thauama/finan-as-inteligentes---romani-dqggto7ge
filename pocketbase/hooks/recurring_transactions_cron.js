@@ -14,6 +14,12 @@
 // rodar 2x no mesmo dia não duplica nada. last_run avança até a ocorrência mais
 // recente já alcançada (no máximo o mês corrente, nunca um lançamento futuro).
 //
+// STATUS: todo lançamento gerado (despesa, receita e transferência) nasce
+// status='em_aberto' (previsto) — mesmo valor/formato usado pelas parcelas do
+// modal e pela importação de fatura. Lançamentos JÁ EXISTENTES não são tocados:
+// a dedup por recorrência+mês os pula, então o que o usuário marcou como
+// pago/recebido manualmente permanece como está.
+//
 // IMPORTANTE (JSVM do PocketBase): TODA a lógica vive DENTRO do corpo de cada callback.
 // Funções/constantes top-level NÃO são visíveis dentro dos callbacks (Hook scoping error).
 // Por isso a mesma lógica aparece duplicada no callback do cron e no callback da rota.
@@ -88,6 +94,7 @@ cronAdd('recurring-transactions-daily', '0 12 * * *', () => {
     return existing.length > 0
   }
 
+  // Lançamento recorrente (despesa/receita): nasce sempre EM ABERTO.
   const createTx = (userId, description, amount, txType, categoryId, accountId, dueYMD) => {
     const txCol = $app.findCollectionByNameOrId('transactions')
     const txRecord = new Record(txCol)
@@ -99,12 +106,14 @@ cronAdd('recurring-transactions-daily', '0 12 * * *', () => {
     txRecord.set('category', categoryId)
     txRecord.set('account', accountId)
     txRecord.set('notes', 'Lançamento gerado automaticamente por recorrência')
+    txRecord.set('status', 'em_aberto')
     $app.save(txRecord)
   }
 
   // Transferência recorrente: cria o lançamento type='transferencia' com a
   // conta de origem em account e a de destino em destination_account — sem
-  // categoria e sem status (transferências ficam fora de previsto/realizado).
+  // categoria (transferências ficam fora dos totais de receita/despesa).
+  // Também nasce em aberto, como os demais lançamentos de recorrência.
   const createTransferTx = (userId, description, amount, fromAccountId, toAccountId, dueYMD) => {
     const txCol = $app.findCollectionByNameOrId('transactions')
     const txRecord = new Record(txCol)
@@ -116,6 +125,7 @@ cronAdd('recurring-transactions-daily', '0 12 * * *', () => {
     txRecord.set('account', fromAccountId)
     txRecord.set('destination_account', toAccountId)
     txRecord.set('notes', 'Lançamento gerado automaticamente por recorrência')
+    txRecord.set('status', 'em_aberto')
     $app.save(txRecord)
   }
 
@@ -242,7 +252,8 @@ cronAdd('recurring-transactions-daily', '0 12 * * *', () => {
         if (endYMD && occYMD > endYMD) break
         if (occYMD < startYMD) continue
 
-        // Dedup: um lançamento por recorrência/mês
+        // Dedup: um lançamento por recorrência/mês — lançamentos existentes
+        // (inclusive os quitados manualmente) NUNCA são alterados.
         if (hasTxInMonth(userId, categoryId, accountId, description, occYear, occMonthIdx)) {
           const lastRunStr = item.getString('last_run')
           const lastRunYMD = lastRunStr ? lastRunStr.slice(0, 10) : ''
@@ -348,6 +359,7 @@ routerAdd(
       return existing.length > 0
     }
 
+    // Lançamento recorrente (despesa/receita): nasce sempre EM ABERTO.
     const createTx = (userId, description, amount, txType, categoryId, accountId, dueYMD) => {
       const txCol = $app.findCollectionByNameOrId('transactions')
       const txRecord = new Record(txCol)
@@ -359,12 +371,14 @@ routerAdd(
       txRecord.set('category', categoryId)
       txRecord.set('account', accountId)
       txRecord.set('notes', 'Lançamento gerado automaticamente por recorrência')
+      txRecord.set('status', 'em_aberto')
       $app.save(txRecord)
     }
 
     // Transferência recorrente: cria o lançamento type='transferencia' com a
     // conta de origem em account e a de destino em destination_account — sem
-    // categoria e sem status (transferências ficam fora de previsto/realizado).
+    // categoria (transferências ficam fora dos totais de receita/despesa).
+    // Também nasce em aberto, como os demais lançamentos de recorrência.
     const createTransferTx = (userId, description, amount, fromAccountId, toAccountId, dueYMD) => {
       const txCol = $app.findCollectionByNameOrId('transactions')
       const txRecord = new Record(txCol)
@@ -376,6 +390,7 @@ routerAdd(
       txRecord.set('account', fromAccountId)
       txRecord.set('destination_account', toAccountId)
       txRecord.set('notes', 'Lançamento gerado automaticamente por recorrência')
+      txRecord.set('status', 'em_aberto')
       $app.save(txRecord)
     }
 
@@ -504,6 +519,8 @@ routerAdd(
           if (endYMD && occYMD > endYMD) break
           if (occYMD < startYMD) continue
 
+          // Dedup: lançamentos existentes (inclusive os quitados manualmente)
+          // NUNCA são alterados — a recorrência só cria o que ainda não existe.
           if (hasTxInMonth(userId, categoryId, accountId, description, occYear, occMonthIdx)) {
             const lastRunStr = item.getString('last_run')
             const lastRunYMD = lastRunStr ? lastRunStr.slice(0, 10) : ''
