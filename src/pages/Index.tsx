@@ -41,6 +41,7 @@ import { useFinance } from '@/contexts/FinanceContext'
 import { useCountUp } from '@/hooks/use-count-up'
 import { useRealtime } from '@/hooks/use-realtime'
 import { useToast } from '@/hooks/use-toast'
+import { computeAccountBalances, isTransactionSettled } from '@/lib/balances'
 import { brl, currentMonth, monthBounds, monthTitle, todayInput } from '@/lib/format'
 import { isInstallmentTransaction } from '@/lib/installments'
 import { listBudgets } from '@/services/budgets'
@@ -139,30 +140,17 @@ export default function Index() {
     .filter((transaction) => transaction.type === 'despesa')
     .reduce((sum, transaction) => sum + transaction.amount, 0)
 
+  // Saldo por conta: SOMENTE lançamentos quitados (pago/recebido). Lançamentos
+  // 'em_aberto' (previstos, parcelas futuras, recorrências) não alteram o saldo;
+  // transferências seguem movendo entre origem e destino (sem status).
   const accountBalances = useMemo(
-    () =>
-      accounts.map((account) => {
-        const movement = transactions
-          .filter(
-            (transaction) =>
-              transaction.account === account.id || transaction.destination_account === account.id,
-          )
-          .reduce((sum, transaction) => {
-            if (transaction.type === 'transferencia') {
-              // Origem perde, destino recebe
-              return transaction.account === account.id
-                ? sum - transaction.amount
-                : sum + transaction.amount
-            }
-            return sum + (transaction.type === 'receita' ? transaction.amount : -transaction.amount)
-          }, 0)
-        return { ...account, balance: account.initial_balance + movement }
-      }),
+    () => computeAccountBalances(accounts, transactions),
     [accounts, transactions],
   )
   const totalBalance = accountBalances.reduce((sum, account) => sum + account.balance, 0)
   const animatedBalance = useCountUp(totalBalance)
 
+  // Histórico de saldo (30 dias): mesma regra do saldo — apenas quitados.
   const balanceSeries = useMemo(() => {
     const now = new Date()
     now.setHours(12, 0, 0, 0)
@@ -175,7 +163,12 @@ export default function Index() {
       const balance =
         initialTotal +
         transactions
-          .filter((transaction) => new Date(transaction.date.replace(' ', 'T')) <= end)
+          .filter(
+            (transaction) =>
+              new Date(transaction.date.replace(' ', 'T')) <= end &&
+              transaction.type !== 'transferencia' &&
+              isTransactionSettled(transaction),
+          )
           .reduce(
             (sum, transaction) =>
               // Transferência entre contas não altera o total consolidado
