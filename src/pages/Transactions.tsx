@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ChevronLeft,
@@ -19,8 +19,10 @@ import {
   X,
 } from 'lucide-react'
 
+import { BatchActionBar, type BatchAction } from '@/components/finance/BatchActionBar'
 import { PdfImportModal } from '@/components/finance/PdfImportModal'
 import { TransactionModal } from '@/components/finance/TransactionModal'
+import { Checkbox } from '@/components/ui/checkbox'
 import { deleteInstallmentGroup, findGroupMembers } from '@/lib/installmentGroupService'
 import { isInstallmentTransaction } from '@/lib/installments'
 import {
@@ -89,6 +91,18 @@ export default function TransactionsPage() {
   const [groupDeleting, setGroupDeleting] = useState<{ ids: string[]; label: string } | null>(null)
   const [groupDeletingBusy, setGroupDeletingBusy] = useState(false)
 
+  // ---- Seleção múltipla + ação em lote -------------------------------------
+  /** IDs dos lançamentos selecionados individualmente (grupos = um membro só). */
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  /** Lote em execução, com a ação em curso (feedback na barra). */
+  const [batchBusy, setBatchBusy] = useState<BatchAction | null>(null)
+  /** 401 durante o lote → painel "Sessão expirada" padrão do app. */
+  const [batchAuthError, setBatchAuthError] = useState(false)
+  /** Ação de lote pendente quando a sessão caiu (a seleção fica guardada). */
+  const [pendingBatchRetry, setPendingBatchRetry] = useState<BatchAction | null>(null)
+  /** Guarda a seleção para reaplicar depois do login (evita perder o trabalho). */
+  const selectionBeforeLoginRef = useRef<string[]>([])
+
   const tab = (params.get('tipo') as Tab) || 'todas'
   const query = params.get('q') || ''
   const category = params.get('category') || ''
@@ -114,6 +128,14 @@ export default function TransactionsPage() {
   useEffect(() => {
     void reload()
   }, [reload])
+
+  // Restaura a seleção guardada ao voltar do login (lote interrompido por 401).
+  useEffect(() => {
+    if (selectionBeforeLoginRef.current.length > 0) {
+      setSelectedIds(selectionBeforeLoginRef.current)
+      selectionBeforeLoginRef.current = []
+    }
+  }, [])
 
   const accountsById = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts])
   const roots = useMemo(() => categories.filter((item) => !item.parent), [categories])
@@ -289,6 +311,127 @@ export default function TransactionsPage() {
     }
   }
 
+  // ---- Seleção múltipla + ação em lote --------------------------------------
+  /** Grupo de parcelas selecionado como um todo (todos os membros entram juntos). */
+  const [selectedGroupToken, setSelectedGroupToken] = useState<string | null>(null)
+  /**
+   * IDs efetivos do lote: seleção individual + membros do grupo de parcelas,
+   * cruzados com a lista filtrada atual e sem transferências (não têm status
+   * de quitação). Filtros/paginação não derrubam a seleção — mas o lote só
+   * atinge o que está visível nos filtros ativos.
+   */
+  const batchIds = useMemo(() => {
+    const visibleIds = new Set(sorted.map((t) => t.id))
+    const ids = new Set(selectedIds.filter((id) => visibleIds.has(id)))
+    if (selectedGroupToken) {
+      for (const t of sorted) {
+        if (t.description?.includes(`#P${selectedGroupToken}`)) ids.add(t.id)
+      }
+    }
+    return [...ids]
+  }, [selectedIds, selectedGroupToken, sorted])
+
+  const selectableIds = useMemo(
+    () => sorted.filter((t) => t.type !== 'transferencia').map((t) => t.id),
+    [sorted],
+  )
+
+  /** Alterna um lançamento; grupo de parcelas seleciona/exclui o grupo inteiro. */
+  function toggleSelected(transaction: Transaction) {
+    const token = transaction.description?.match(/#P([A-Za-z0-9]+)/)?.[1] || null
+    if (token) {
+      // Seleção de grupo: entra/sai o parcelamento completo (inclusive parcelas
+      // fora da página atual), coerente com editar/excluir grupo em bloco.
+      setSelectedGroupToken((current) => (current === token ? null : token))
+      const members = new Set(findGroupMembers(transaction, transactions))
+      setSelectedIds((current) => current.filter((id) => !members.has(id)))
+      return
+    }
+    setSelectedGroupToken(null)
+    setSelectedIds((current) =>
+      current.includes(transaction.id)
+        ? current.filter((id) => id !== transaction.id)
+        : [...current, transaction.id],
+    )
+  }
+
+  /** Seleciona tudo que respeita os filtros ativos (transferências ficam de fora). */
+  function selectAllVisible() {
+    setSelectedGroupToken(null)
+    setSelectedIds(selectableIds)
+  }
+
+  /** Indica se o item está selecionado (individualmente ou via grupo de parcelas). */
+  function isItemSelected(transaction: Transaction): boolean {
+    if (selectedIds.includes(transaction.id)) return true
+    if (selectedGroupToken) {
+      const token = transaction.description?.match(/#P([A-Za-z0-9]+)/)?.[1]
+      return token === selectedGroupToken
+    }
+    return false
+  }
+
+  /** Estado do checkbox "selecionar tudo" do cabeçalho (desktop). */
+  const selectAllChecked =
+    selectableIds.length > 0 &&
+    selectableIds.every((id) => isItemSelected(transactions.find((t) => t.id === id)!)) &&
+    !selectedGroupToken
+
+  function clearSelection() {
+    setSelectedIds([])
+    setSelectedGroupToken(null)
+    setPendingBatchRetry(null)
+  }
+
+  // Pragas de seleção: filtros e paginação não derrubam o que já foi marcado.
+  // O que sai da lista filtrada fica sem efeito (batchIds cruza com `sorted`).
+
+  /** Executa a ação de lote: quitar (pago/recebido) ou reabrir (em aberto). */
+  async function runBatch(action: BatchAction) {
+    if (batchIds.length === 0 || batchBusy) return
+    const ids = batchIds
+    setBatchBusy(action)
+    setBatchAuthError(false)
+    try {
+      await Promise.all(
+        ids.map((id) =>
+          updateTransactionStatus(
+            id,
+            action === 'quitar'
+              ? transactions.find((t) => t.id === id)?.type === 'receita'
+                ? 'recebido'
+                : 'pago'
+              : 'em_aberto',
+          ),
+        ),
+      )
+      await reload()
+      toast({
+        title:
+          action === 'quitar'
+            ? `${ids.length} lançamento(s) marcado(s) como quitado(s)`
+            : `${ids.length} lançamento(s) reaberto(s)`,
+        description: 'Os cards do Início e o saldo já refletem a mudança.',
+      })
+      clearSelection()
+    } catch (error) {
+      if (isSessionExpiredError(error)) {
+        selectionBeforeLoginRef.current = selectedIds
+        setPendingBatchRetry(action)
+        setBatchAuthError(true)
+      } else {
+        toast({
+          variant: 'destructive',
+          title: 'Não foi possível atualizar todos os lançamentos',
+          description: 'Alguns podem ter sido alterados — verifique a lista e tente novamente.',
+        })
+        await reload()
+      }
+    } finally {
+      setBatchBusy(null)
+    }
+  }
+
   /** Exclusão em bloco: todos os lançamentos do grupo de parcelas. */
   async function confirmGroupDelete() {
     if (!groupDeleting) return
@@ -320,6 +463,12 @@ export default function TransactionsPage() {
   const hasFilters = Boolean(
     query || category || parentFilter || account || month || start || end || statusFilter,
   )
+
+  /** Rótulo do botão de quitação: "recebido" se houver receita na seleção, "pago" caso contrário. */
+  const batchSettleLabel = useMemo(() => {
+    const withType = (id: string) => transactions.find((t) => t.id === id)?.type
+    return batchIds.some((id) => withType(id) === 'receita') ? 'recebido' : 'pago'
+  }, [batchIds, transactions])
 
   /** Abre a edição individual — sempre limpa o modo de grupo residual. */
   function openEdit(transaction: Transaction | null) {
@@ -533,6 +682,18 @@ export default function TransactionsPage() {
           <table className="w-full min-w-[760px] border-collapse">
             <thead>
               <tr className="border-b border-fin-border bg-fin-surface/70 text-left text-[11px] uppercase tracking-[.06em] text-fin-muted">
+                <th className="w-12 px-3 py-3">
+                  <Checkbox
+                    checked={selectAllChecked}
+                    onCheckedChange={() =>
+                      selectAllChecked ? clearSelection() : selectAllVisible()
+                    }
+                    aria-label={
+                      selectAllChecked ? 'Limpar seleção da página' : 'Selecionar tudo da página'
+                    }
+                    className="translate-y-[2px] ml-2"
+                  />
+                </th>
                 <th className="px-5 py-3 font-semibold">Data</th>
                 <th className="px-5 py-3 font-semibold">Descrição</th>
                 <th className="px-5 py-3 font-semibold">Categoria</th>
@@ -548,6 +709,8 @@ export default function TransactionsPage() {
                   key={transaction.id}
                   transaction={transaction}
                   accountsById={accountsById}
+                  selected={isItemSelected(transaction)}
+                  onToggleSelected={() => toggleSelected(transaction)}
                   onEdit={() => openEdit(transaction)}
                   onDelete={() => setDeleting(transaction)}
                   onPreview={() => setPreviewing(transaction)}
@@ -581,6 +744,8 @@ export default function TransactionsPage() {
               key={transaction.id}
               transaction={transaction}
               accountsById={accountsById}
+              selected={isItemSelected(transaction)}
+              onToggleSelected={() => toggleSelected(transaction)}
               onEdit={() => openEdit(transaction)}
               onDelete={() => setDeleting(transaction)}
               onPreview={() => setPreviewing(transaction)}
@@ -681,6 +846,20 @@ export default function TransactionsPage() {
           </div>
         )}
       </section>
+
+      {batchIds.length > 0 && (
+        <BatchActionBar
+          count={batchIds.length}
+          busy={batchBusy !== null}
+          action={batchBusy}
+          settleLabel={batchSettleLabel}
+          hasUnselected={selectableIds.length > batchIds.length}
+          onSettle={() => void runBatch('quitar')}
+          onReopen={() => void runBatch('reabrir')}
+          onSelectAll={selectAllVisible}
+          onClear={clearSelection}
+        />
+      )}
 
       <PdfImportModal
         open={importOpen}
@@ -813,6 +992,32 @@ export default function TransactionsPage() {
           if (!open) setPreviewing(null)
         }}
       />
+      <AlertDialog
+        open={batchAuthError}
+        onOpenChange={(open) => {
+          if (!open) {
+            setBatchAuthError(false)
+            setPendingBatchRetry(null)
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Atualizar lançamentos em lote</AlertDialogTitle>
+          </AlertDialogHeader>
+          <SessionExpiryPanel
+            onClose={() => {
+              setBatchAuthError(false)
+              setPendingBatchRetry(null)
+            }}
+            onLogin={() => {
+              setBatchAuthError(false)
+              selectionBeforeLoginRef.current = selectedIds
+              navigate('/login')
+            }}
+          />
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }
@@ -854,6 +1059,8 @@ function StatusBadge({
 function TransactionRow({
   transaction,
   accountsById,
+  selected,
+  onToggleSelected,
   onEdit,
   onDelete,
   onPreview,
@@ -863,6 +1070,8 @@ function TransactionRow({
 }: {
   transaction: Transaction
   accountsById: Map<string, Account>
+  selected: boolean
+  onToggleSelected: () => void
   onEdit: () => void
   onDelete: () => void
   onPreview: () => void
@@ -874,7 +1083,22 @@ function TransactionRow({
   const transfer = isTransfer(transaction)
   const transferLabel = transferAccountsLabel(transaction, accountsById)
   return (
-    <tr className="group text-sm transition hover:bg-fin-surface/60">
+    <tr
+      className={cn(
+        'group text-sm transition hover:bg-fin-surface/60',
+        selected && 'bg-fin-accent/50',
+      )}
+    >
+      <td className="px-3 py-4">
+        {transfer ? null : (
+          <Checkbox
+            checked={selected}
+            onCheckedChange={onToggleSelected}
+            aria-label={`Selecionar ${transaction.description}`}
+            className="ml-2"
+          />
+        )}
+      </td>
       <td className="whitespace-nowrap px-5 py-4 text-fin-muted">{formatDate(transaction.date)}</td>
       <td className="max-w-64 px-5 py-4">
         <span className="flex items-center gap-2 font-medium">
@@ -930,11 +1154,15 @@ function TransactionRow({
         {brl.format(transaction.amount)}
       </td>
       <td className="px-3 py-4">
-        <StatusBadge
-          status={transaction.status}
-          type={transaction.type}
-          onToggle={() => onToggleStatus?.()}
-        />
+        {transfer ? (
+          <span className="text-xs text-fin-muted">—</span>
+        ) : (
+          <StatusBadge
+            status={transaction.status}
+            type={transaction.type}
+            onToggle={() => onToggleStatus?.()}
+          />
+        )}
       </td>
       <td className="px-3 py-4">
         <ActionMenu
@@ -951,6 +1179,8 @@ function TransactionRow({
 function TransactionCard({
   transaction,
   accountsById,
+  selected,
+  onToggleSelected,
   onEdit,
   onDelete,
   onPreview,
@@ -960,6 +1190,8 @@ function TransactionCard({
 }: {
   transaction: Transaction
   accountsById: Map<string, Account>
+  selected: boolean
+  onToggleSelected: () => void
   onEdit: () => void
   onDelete: () => void
   onPreview: () => void
@@ -970,8 +1202,16 @@ function TransactionCard({
   const transfer = isTransfer(transaction)
   const transferLabel = transferAccountsLabel(transaction, accountsById)
   return (
-    <div className="p-4">
+    <div className={cn('p-4', selected && 'bg-fin-accent/50')}>
       <div className="flex items-start gap-3">
+        {transfer ? null : (
+          <Checkbox
+            checked={selected}
+            onCheckedChange={onToggleSelected}
+            aria-label={`Selecionar ${transaction.description}`}
+            className="mt-1.5"
+          />
+        )}
         <span
           className={`mt-0.5 grid h-9 w-9 place-items-center rounded-full ${
             transfer
@@ -1023,12 +1263,16 @@ function TransactionCard({
                 Comprovante
               </button>
             )}
-            {onToggleStatus && (
-              <StatusBadge
-                status={transaction.status}
-                type={transaction.type}
-                onToggle={onToggleStatus}
-              />
+            {transfer ? (
+              <span className="fin-badge fin-badge-neutral">Transferência</span>
+            ) : (
+              onToggleStatus && (
+                <StatusBadge
+                  status={transaction.status}
+                  type={transaction.type}
+                  onToggle={onToggleStatus}
+                />
+              )
             )}
             <div className="ml-auto">
               <ActionMenu
