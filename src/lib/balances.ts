@@ -12,8 +12,10 @@ export { isTransactionSettled } from './transactionTypes'
  *   entram — dinheiro ainda não saiu nem entrou da conta.
  * - Lançamentos antigos SEM status continuam contando como quitados
  *   (isTransactionSettled), para não alterar saldos históricos.
- * - Transferências movem o saldo entre contas: saem da origem, entram na
- *   destino — independente de status (transferência não tem status).
+ * - Transferências seguem a MESMA regra dos demais lançamentos: só a
+ *   QUITADA (status pago/recebido) move o saldo — origem perde, destino
+ *   recebe. Transferência 'em_aberto' (ex.: futura, gerada por
+ *   recorrência) fica de fora até ser realizada.
  */
 export interface AccountWithBalance extends Account {
   balance: number
@@ -31,7 +33,9 @@ export function accountBalance(
     if (!touchesAccount) continue
 
     if (transaction.type === 'transferencia') {
-      // Origem perde, destino recebe (transferência não tem status).
+      // Igual aos demais lançamentos: só a quitada entra no saldo.
+      if (!isTransactionSettled(transaction)) continue
+      // Origem perde, destino recebe.
       movement += transaction.account === account.id ? -transaction.amount : transaction.amount
       continue
     }
@@ -53,8 +57,9 @@ export function computeAccountBalances(
 
 /**
  * Saldo consolidado (total) do período todo — apenas quitados. Lançamentos
- * 'em_aberto' não entram; transferências não alteram o total (saem de uma
- * conta e entram em outra).
+ * 'em_aberto' não entram (inclusive transferências futuras em aberto);
+ * transferências quitadas não alteram o total (saem de uma conta e entram
+ * em outra).
  */
 export function totalSettledBalance(
   accounts: Pick<Account, 'initial_balance'>[],

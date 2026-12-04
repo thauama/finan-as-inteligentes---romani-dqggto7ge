@@ -142,7 +142,7 @@ export default function Index() {
 
   // Saldo por conta: SOMENTE lançamentos quitados (pago/recebido). Lançamentos
   // 'em_aberto' (previstos, parcelas futuras, recorrências) não alteram o saldo;
-  // transferências seguem movendo entre origem e destino (sem status).
+  // transferências idem: só a quitada move origem → destino.
   const accountBalances = useMemo(
     () => computeAccountBalances(accounts, transactions),
     [accounts, transactions],
