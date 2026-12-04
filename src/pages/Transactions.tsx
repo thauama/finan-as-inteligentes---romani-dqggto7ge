@@ -393,18 +393,18 @@ export default function TransactionsPage() {
     setBatchBusy(action)
     setBatchAuthError(false)
     try {
-      await Promise.all(
-        ids.map((id) =>
-          updateTransactionStatus(
-            id,
-            action === 'quitar'
-              ? transactions.find((t) => t.id === id)?.type === 'receita'
-                ? 'recebido'
-                : 'pago'
-              : 'em_aberto',
-          ),
-        ),
-      )
+      // Sequencial: updates em paralelo estouravam o limite de requisições (429)
+      // e deixavam parte do lote sem gravar.
+      for (const id of ids) {
+        await updateTransactionStatus(
+          id,
+          action === 'quitar'
+            ? transactions.find((t) => t.id === id)?.type === 'receita'
+              ? 'recebido'
+              : 'pago'
+            : 'em_aberto',
+        )
+      }
       await reload()
       toast({
         title:

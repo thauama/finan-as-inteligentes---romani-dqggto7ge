@@ -42,6 +42,7 @@ import { useCountUp } from '@/hooks/use-count-up'
 import { useRealtime } from '@/hooks/use-realtime'
 import { useToast } from '@/hooks/use-toast'
 import { computeAccountBalances, isTransactionSettled } from '@/lib/balances'
+import { useCoalescedReload } from '@/hooks/use-coalesced-reload'
 import { brl, currentMonth, monthBounds, monthTitle, todayInput } from '@/lib/format'
 import { isInstallmentTransaction } from '@/lib/installments'
 import { listBudgets } from '@/services/budgets'
@@ -108,17 +109,19 @@ export default function Index() {
   useEffect(() => {
     void reload()
   }, [reload])
+  // Eventos realtime em rajada (lote de edições) geram uma única recarga.
+  const scheduleReload = useCoalescedReload(reload)
   useRealtime<Transaction>('transactions', () => {
-    void reload()
+    scheduleReload()
   })
   useRealtime<Budget>('budgets', () => {
-    void reload()
+    scheduleReload()
   })
   useRealtime<RecurringTransaction>('recurring_transactions', () => {
-    void reload()
+    scheduleReload()
   })
   useRealtime<AiReport>('ai_reports', () => {
-    void reload()
+    scheduleReload()
   })
 
   const { start, next } = monthBounds(month)

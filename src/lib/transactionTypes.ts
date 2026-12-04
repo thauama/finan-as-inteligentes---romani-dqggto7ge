@@ -10,9 +10,11 @@ export type TransactionStatus = 'pago' | 'recebido' | 'em_aberto'
  * despesas/transferências com status 'pago' (ou 'recebido', para
  * transferências/receitas), receitas com status 'recebido'.
  * 'em_aberto' significa previsto — ainda não entrou nem saiu dinheiro.
- * Lançamentos antigos (sem status) são considerados quitados (comportamento histórico).
+ * Lançamentos antigos (sem status) são considerados quitados (comportamento histórico),
+ * EXCETO transferências: sem status gravado, uma transferência não conta até ser quitada.
  */
 export function isTransactionSettled(transaction: Pick<Transaction, 'type' | 'status'>): boolean {
+  if (transaction.type === TRANSFER_TYPE && !transaction.status) return false
   const status = transaction.status || 'pago'
   if (status === 'em_aberto') return false
   if (transaction.type === 'receita') return status === 'recebido' || status === 'pago'
