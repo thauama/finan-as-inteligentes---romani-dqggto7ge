@@ -48,6 +48,24 @@ routerAdd(
       return e.forbiddenError('Conta não pertence ao usuário autenticado.')
     }
 
+    // Contas do usuário: transferências exigem origem e destino do próprio usuário.
+    let accountsById = {}
+    try {
+      const accountRecords = $app.findRecordsByFilter(
+        'accounts',
+        "user = '" + userId + "'",
+        '',
+        500,
+        0,
+      )
+      for (let i = 0; i < accountRecords.length; i++) {
+        const rec = accountRecords[i]
+        accountsById[rec.id] = { name: rec.getString('name') }
+      }
+    } catch (_) {
+      accountsById = {}
+    }
+
     // Categorias do usuário, para validar as escolhidas na revisão.
     // (let: o catch abaixo NÃO pode reatribuir um const — quebraria o handler.)
     let categoriesById = {}
@@ -74,9 +92,16 @@ routerAdd(
       const item = incoming[i] || {}
       const description = String(item.description || '').trim()
       const amount = Number(item.amount)
-      const type = item.type === 'receita' ? 'receita' : 'despesa'
+      const type =
+        item.type === 'receita'
+          ? 'receita'
+          : item.type === 'transferencia'
+            ? 'transferencia'
+            : 'despesa'
       const date = String(item.date || '').trim()
-      let categoryId = String(item.category_id || '').trim()
+      let categoryId = type === 'transferencia' ? '' : String(item.category_id || '').trim()
+      const fromAccountId = String(item.source_account_id || item.from_account_id || '').trim()
+      const toAccountId = String(item.destination_account_id || item.to_account_id || '').trim()
       const instCurrent = Number(item.installment_current) || 0
       const instTotal = Number(item.installment_total) || 0
       if (!description) {
@@ -87,6 +112,29 @@ routerAdd(
       }
       if (!dateRe.test(date)) {
         return e.badRequestError('Todo lançamento precisa de uma data válida (AAAA-MM-DD).')
+      }
+      if (type === 'transferencia') {
+        // Transferência: origem e destino são contas DO usuário e distintas.
+        // A conta principal do documento não pode ser o destino.
+        const from = fromAccountId || accountId
+        const to = toAccountId
+        if (!to) {
+          return e.badRequestError(
+            'A transferência "' + description.slice(0, 60) + '" precisa de uma conta de destino.',
+          )
+        }
+        if (from === to) {
+          return e.badRequestError(
+            'A transferência "' +
+              description.slice(0, 60) +
+              '" precisa de contas de origem e destino diferentes.',
+          )
+        }
+        if (!accountsById[from] || !accountsById[to]) {
+          return e.badRequestError(
+            'Conta de origem ou destino inválida em "' + description.slice(0, 60) + '".',
+          )
+        }
       }
       if (categoryId) {
         if (!categoriesById[categoryId]) {
@@ -120,6 +168,8 @@ routerAdd(
         type: type,
         date: date,
         category_id: categoryId,
+        from_account: type === 'transferencia' ? fromAccountId || accountId : '',
+        to_account: type === 'transferencia' ? toAccountId : '',
         inst_current: instCurrent > 0 ? instCurrent : 0,
         inst_total: instCurrent > 0 ? instTotal : 0,
       })
@@ -159,22 +209,50 @@ routerAdd(
         const item = prepared[i]
 
         // Status: lançamento simples ou parcela ATUAL já veio lançada na fatura
-        // (quitada); parcelas FUTURAS nascem em aberto (regra v0.0.21 — só
-        // contam como realizadas no mês do vencimento).
+        // (quitada); parcelas FUTURAS e TRANSFERÊNCIAS nascem em aberto —
+        // não alteram o saldo até serem quitadas (regra vigente).
         const settledStatus = item.type === 'receita' ? 'recebido' : 'pago'
-        const createRecord = function (description, date, note, status) {
+        const isTransfer = item.type === 'transferencia'
+        const transferStatus = 'em_aberto'
+        const createRecord = function (
+          description,
+          date,
+          note,
+          status,
+          sourceAccount,
+          destAccount,
+        ) {
           const record = new Record(collection)
           record.set('user', userId)
-          record.set('account', accountId)
+          record.set('account', sourceAccount || accountId)
           record.set('description', description)
           record.set('amount', item.amount)
           record.set('type', item.type)
           record.set('date', date + ' 12:00:00.000Z')
-          record.set('category', item.category_id)
+          if (!isTransfer) {
+            record.set('category', item.category_id)
+          }
+          if (isTransfer) {
+            record.set('destination_account', destAccount || '')
+          }
           record.set('notes', note)
           record.set('status', status || settledStatus)
           txApp.save(record)
           createdCount++
+        }
+
+        if (isTransfer) {
+          // Transferência importada: mesma forma das manuais (origem → destino),
+          // sempre nascendo 'Em aberto' — o saldo só muda quando for quitada.
+          createRecord(
+            item.description,
+            item.date,
+            'Importado por PDF',
+            transferStatus,
+            item.from_account,
+            item.to_account,
+          )
+          continue
         }
 
         if (!item.inst_total) {

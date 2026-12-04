@@ -2,6 +2,7 @@ import { useRef, useState, type DragEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   AlertTriangle,
+  ArrowLeftRight,
   CalendarDays,
   Check,
   FileText,
@@ -36,6 +37,7 @@ import {
 } from '@/lib/importSheet'
 import { detectInstallment, futureInstallmentsCount } from '@/lib/installments'
 import { markDuplicates } from '@/lib/duplicates'
+import { TRANSFER_TYPE } from '@/lib/transactionTypes'
 import { listTransactions } from '@/services/transactions'
 import {
   confirmPdfImport,
@@ -58,6 +60,12 @@ interface DraftRow extends PdfImportDraftItem {
   duplicateFlag: boolean
   /** false = parcelamento desmarcado: lança só a parcela atual como linha comum. */
   installments: boolean
+  /** Conta de origem, quando o tipo é transferência (destino = conta do topo). */
+  source_account_id: string
+  /** Conta de destino da transferência, se o documento indicou outra conta. */
+  destination_account_id: string
+  /** true quando a conta do topo é o DESTINO da transferência (dinheiro entrou). */
+  transferInverted: boolean
 }
 
 export function PdfImportModal({
@@ -185,6 +193,9 @@ export function PdfImportModal({
           duplicateFlag: !!duplicate,
           discarded: !!duplicate,
           installments: true,
+          source_account_id: '',
+          destination_account_id: item.destination_account_id || '',
+          transferInverted: false,
         })),
       )
       if (!accountId && accounts.length > 0) setAccountId(accounts[0].id)
@@ -223,6 +234,9 @@ export function PdfImportModal({
           duplicateFlag: !!duplicate,
           discarded: !!duplicate,
           installments: true,
+          source_account_id: '',
+          destination_account_id: item.destination_account_id || '',
+          transferInverted: false,
         })),
       )
       setSheetInfo({ read: result.rowsRead, ignored: result.rowsIgnored })
@@ -264,7 +278,49 @@ export function PdfImportModal({
     )
   }
 
+  /**
+   * Conta da transferência a partir da perspectiva do documento: a conta
+   * selecionada no topo ("Conta / cartão") é onde a linha apareceu. Origem e
+   * destino da transferência dependem do sentido do dinheiro na fatura/extrato.
+   */
+  function rowTransferAccounts(row: DraftRow): { source: string; destination: string } {
+    const top = row.destination_account_id || accountId
+    const other = row.source_account_id
+    return row.transferInverted
+      ? { source: other, destination: top }
+      : { source: top, destination: other }
+  }
+
+  /** Troca o tipo da linha: ao virar transferência, limpa categoria e contas. */
+  function changeRowType(index: number, type: PdfImportDraftType) {
+    setRows((current) =>
+      current
+        ? current.map((row, i) =>
+            i === index
+              ? {
+                  ...row,
+                  type,
+                  category_id: type === 'transferencia' ? '' : row.category_id,
+                  source_account_id: '',
+                  destination_account_id: '',
+                  transferInverted: false,
+                }
+              : row,
+          )
+        : current,
+    )
+  }
+
   const activeRows = (rows || []).filter((row) => !row.discarded)
+  /** Linhas de transferência ativas que ainda não têm origem e destino distintas. */
+  const pendingTransfers = activeRows.filter(
+    (row) =>
+      row.type === 'transferencia' &&
+      (() => {
+        const { source, destination } = rowTransferAccounts(row)
+        return !source || !destination || source === destination
+      })(),
+  ).length
   const totalAmount = activeRows.reduce(
     (sum, row) => sum + (row.type === 'despesa' ? row.amount : -row.amount),
     0,
@@ -298,20 +354,38 @@ export function PdfImportModal({
       setError('Revise os lançamentos: há linhas sem descrição, valor ou data válidos.')
       return
     }
+    if (!accountId) {
+      setError('Selecione a conta ou cartão do documento.')
+      return
+    }
+    if (pendingTransfers > 0) {
+      setError(
+        'Há transferência(s) sem conta de origem e destino distintas — complete nas linhas destacadas.',
+      )
+      return
+    }
     setSaving(true)
     setError('')
     try {
       const result = await confirmPdfImport(
         accountId,
-        activeRows.map((row) => ({
-          date: row.date,
-          description: row.description,
-          amount: row.amount,
-          type: row.type,
-          category_id: row.category_id,
-          installment_current: row.installments ? row.installment_current || 0 : 0,
-          installment_total: row.installments ? row.installment_total || 0 : 0,
-        })),
+        activeRows.map((row) => {
+          const transfer =
+            row.type === 'transferencia'
+              ? rowTransferAccounts(row)
+              : { source: '', destination: '' }
+          return {
+            date: row.date,
+            description: row.description,
+            amount: row.amount,
+            type: row.type,
+            category_id: row.category_id,
+            installment_current: row.installments ? row.installment_current || 0 : 0,
+            installment_total: row.installments ? row.installment_total || 0 : 0,
+            source_account_id: transfer.source,
+            destination_account_id: transfer.destination,
+          }
+        }),
       )
       await refreshAll()
       onImported?.(result.created)
@@ -523,6 +597,15 @@ export function PdfImportModal({
                     <span>{error}</span>
                   </div>
                 )}
+                {pendingTransfers > 0 && !error && (
+                  <div className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2.5 text-sm text-amber-800">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span>
+                      {pendingTransfers} transferência(s) precisam da outra ponta: escolha a conta
+                      de destino no documento e a outra conta na linha.
+                    </span>
+                  </div>
+                )}
 
                 <div className="space-y-3">
                   {rows.map((row, index) => {
@@ -613,36 +696,120 @@ export function PdfImportModal({
                               className="field py-1.5 text-xs"
                               value={row.type}
                               disabled={row.discarded}
+                              aria-label="Tipo do lançamento"
                               onChange={(event) =>
-                                updateRow(index, {
-                                  type: event.target.value as PdfImportDraftType,
-                                  category_id: '',
-                                })
+                                changeRowType(index, event.target.value as PdfImportDraftType)
                               }
                             >
                               <option value="despesa">Despesa</option>
                               <option value="receita">Receita</option>
+                              <option value="transferencia">Transferência</option>
                             </select>
                           </label>
-                          <label className="block space-y-1">
-                            <span className="text-[11px] font-medium text-fin-muted">
-                              Categoria
-                            </span>
-                            <CategoryTreeSelect
-                              categories={categories}
-                              type={row.type}
-                              value={row.category_id}
-                              disabled={row.discarded}
-                              onChange={(categoryId) =>
-                                updateRow(index, { category_id: categoryId })
-                              }
-                              placeholder={
-                                row.category_name
-                                  ? `Sugerido: ${row.category_name}`
-                                  : 'Selecione a categoria...'
-                              }
-                            />
-                          </label>
+                          {row.type === 'transferencia' ? (
+                            <div className="grid gap-2 sm:grid-cols-2">
+                              <label className="block space-y-1">
+                                <span className="text-[11px] font-medium text-fin-muted">
+                                  Conta de destino no documento
+                                </span>
+                                <select
+                                  className="field py-1.5 text-xs"
+                                  value={row.destination_account_id || accountId}
+                                  disabled={row.discarded}
+                                  onChange={(event) =>
+                                    updateRow(index, {
+                                      destination_account_id: event.target.value,
+                                    })
+                                  }
+                                >
+                                  <option value="">Selecione a conta</option>
+                                  {accounts.map((account) => (
+                                    <option key={account.id} value={account.id}>
+                                      {account.name}
+                                      {account.type === 'cartao' ? ' (cartão)' : ''}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                              <label className="block space-y-1">
+                                <span className="text-[11px] font-medium text-fin-muted">
+                                  Outra ponta (origem/destino)
+                                </span>
+                                <select
+                                  className="field py-1.5 text-xs"
+                                  value={row.source_account_id}
+                                  disabled={row.discarded}
+                                  onChange={(event) =>
+                                    updateRow(index, { source_account_id: event.target.value })
+                                  }
+                                >
+                                  <option value="">Selecione a conta</option>
+                                  {accounts
+                                    .filter(
+                                      (account) =>
+                                        account.id !== (row.destination_account_id || accountId),
+                                    )
+                                    .map((account) => (
+                                      <option key={account.id} value={account.id}>
+                                        {account.name}
+                                        {account.type === 'cartao' ? ' (cartão)' : ''}
+                                      </option>
+                                    ))}
+                                </select>
+                              </label>
+                              {row.destination_account_id && row.source_account_id && (
+                                <div className="sm:col-span-2 flex items-center gap-2">
+                                  <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-fin-muted">
+                                    <input
+                                      type="checkbox"
+                                      className="h-3.5 w-3.5 accent-indigo-600"
+                                      checked={row.transferInverted}
+                                      disabled={row.discarded}
+                                      onChange={() =>
+                                        updateRow(index, {
+                                          transferInverted: !row.transferInverted,
+                                        })
+                                      }
+                                    />
+                                    Inverter (dinheiro entrou na conta do documento)
+                                  </label>
+                                  {(() => {
+                                    const { source, destination } = rowTransferAccounts(row)
+                                    const sourceName =
+                                      accounts.find((a) => a.id === source)?.name || '?'
+                                    const destinationName =
+                                      accounts.find((a) => a.id === destination)?.name || '?'
+                                    return (
+                                      <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+                                        <ArrowLeftRight className="h-3 w-3" />
+                                        {sourceName} → {destinationName}
+                                      </span>
+                                    )
+                                  })()}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <label className="block space-y-1">
+                              <span className="text-[11px] font-medium text-fin-muted">
+                                Categoria
+                              </span>
+                              <CategoryTreeSelect
+                                categories={categories}
+                                type={row.type}
+                                value={row.category_id}
+                                disabled={row.discarded}
+                                onChange={(categoryId) =>
+                                  updateRow(index, { category_id: categoryId })
+                                }
+                                placeholder={
+                                  row.category_name
+                                    ? `Sugerido: ${row.category_name}`
+                                    : 'Selecione a categoria...'
+                                }
+                              />
+                            </label>
+                          )}
                         </div>
                         <div className="mt-2 flex flex-wrap items-center gap-2">
                           {match && (
@@ -663,6 +830,11 @@ export function PdfImportModal({
                             <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
                               <AlertTriangle className="h-3 w-3" />
                               Possível duplicado
+                            </span>
+                          )}
+                          {row.type === 'transferencia' && row.transfer_note && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-fin-surface px-2 py-0.5 text-[11px] font-medium text-fin-muted">
+                              Detectado: {row.transfer_note}
                             </span>
                           )}
                           <label

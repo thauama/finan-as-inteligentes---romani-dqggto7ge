@@ -117,7 +117,7 @@ routerAdd(
     // Prompt enxuto: instruções curtas + schema mínimo (menos chars no request,
     // menos tokens de resposta — a resposta também conta no payload do gateway).
     const systemPrompt =
-      'Extraia lançamentos de fatura de cartão/extrato bancário brasileiro do texto. Regras: date = AAAA-MM-DD do documento (ajuste o ano quando dezembro/janeiro cruzarem); description = nome do estabelecimento limpo; amount = SEMPRE positivo, em reais, número (formato BR: "1.300,00" = 1300.00); type = "despesa" para compras/tarifas/parcelas, "receita" para pagamentos de fatura (valor negativo, ex. "-5.480,76"), estornos e créditos. Para transação em USD, use o "Valor R$" final. IGNORE cabeçalhos, totais ("Total R$"), saldos ("Saldo da fatura anterior"), boletos, encargos e textos explicativos — só linhas com data + valor. Responda EXCLUSIVAMENTE JSON puro, sem markdown: {"transactions":[{"date":"AAAA-MM-DD","description":"...","amount":123.45,"type":"despesa","category_id":"id ou "}]}. Se o trecho não tiver lançamentos: {"transactions":[]}.'
+      'Extraia lançamentos de fatura de cartão/extrato bancário brasileiro do texto. Regras: date = AAAA-MM-DD do documento (ajuste o ano quando dezembro/janeiro cruzarem); description = nome do estabelecimento limpo; amount = SEMPRE positivo, em reais, número (formato BR: "1.300,00" = 1300.00); type = "despesa" para compras/tarifas/parcelas, "receita" para pagamentos de fatura (valor negativo, ex. "-5.480,76"), estornos e créditos, "transferencia" para movimentações ENTRE CONTAS do próprio usuário (ex.: "transferência", "TED", "DOC", "Pix enviado/recebido para conta própria", "aplicação/rendimento poupança", "resgate poupança") — em transferencia, preencha transfer_note com o que indica a conta envolvida (ex.: "para poupança", "da conta corrente"). Para transação em USD, use o "Valor R$" final. IGNORE cabeçalhos, totais ("Total R$"), saldos ("Saldo da fatura anterior"), boletos, encargos e textos explicativos — só linhas com data + valor. Responda EXCLUSIVAMENTE JSON puro, sem markdown: {"transactions":[{"date":"AAAA-MM-DD","description":"...","amount":123.45,"type":"despesa","category_id":"id ou ","transfer_note":""}]}. Se o trecho não tiver lançamentos: {"transactions":[]}.'
 
     const buildUserPrompt = function (chunkText) {
       return (
@@ -263,10 +263,14 @@ routerAdd(
       for (let j = 0; j < chunkParsed.transactions.length; j++) {
         const t = chunkParsed.transactions[j] || {}
         const amount = Number(t.amount)
-        const type = t.type === 'receita' ? 'receita' : 'despesa'
+        const isTransfer =
+          t.type === 'transferencia' || t.type === 'transferência' || t.type === 'transfer'
+        const type = isTransfer ? 'transferencia' : t.type === 'receita' ? 'receita' : 'despesa'
         const description = String(t.description || '').trim()
         let date = String(t.date || '').trim()
         let categoryId = String(t.category_id || '').trim()
+        const transferNote = isTransfer ? String(t.transfer_note || '').trim() : ''
+        if (isTransfer) categoryId = ''
         if (categoriesById[categoryId] && categoriesById[categoryId].type !== type) {
           categoryId = ''
         }
@@ -277,11 +281,15 @@ routerAdd(
         seen[key] = true
         merged.push({
           date: date,
-          description: description.slice(0, 200),
+          description: (transferNote ? description + ' — ' + transferNote : description).slice(
+            0,
+            200,
+          ),
           amount: Math.round(amount * 100) / 100,
           type: type,
           category_id: categoriesById[categoryId] ? categoryId : '',
           category_name: categoriesById[categoryId] ? categoriesById[categoryId].name : '',
+          transfer_note: transferNote.slice(0, 120),
         })
         okCount++
       }

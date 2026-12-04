@@ -195,6 +195,39 @@ function normalizeTypeCell(value: unknown): 'receita' | 'despesa' | '' {
   return ''
 }
 
+/**
+ * Indícios de TRANSFERÊNCIA ENTRE CONTAS na descrição: transferência, TED,
+ * DOC, Pix enviado/recebido para conta própria, aplicação/resgate de poupança.
+ * "pix recebido"/"pix enviado" genéricos NÃO contam (podem ser de terceiros) —
+ * só quando vêm acompanhados de "conta", "própria", "poupança", "carteira", etc.
+ */
+const TRANSFER_HINTS: Array<{ re: RegExp; note: string }> = [
+  { re: /transfer[êe]ncia/i, note: 'transferência' },
+  { re: /\bted\b/i, note: 'TED' },
+  { re: /\bdoc\b/i, note: 'DOC' },
+  {
+    re: /pix\s+(enviado|recebido)[^\n]{0,40}(conta\s+pr[óo]pria|mesmo\s+titular|conta\s+pr[óo]pria)/i,
+    note: 'pix para conta própria',
+  },
+  { re: /aplica[çc][ãa]o\s+(em\s+)?poupan[çc]a/i, note: 'aplicação poupança' },
+  { re: /resgate\s+(de\s+)?poupan[çc]a/i, note: 'resgate poupança' },
+  { re: /rendimento\s+(da\s+)?poupan[çc]a/i, note: 'rendimento poupança' },
+  {
+    re: /(aplicação|resgate)[^\n]{0,30}(cdb|cdb\/rdb|tesouro|poupança)/i,
+    note: 'aplicação/resgate',
+  },
+]
+
+/** A descrição indica transferência entre contas? Devolve a nota detectada (ou ''). */
+export function detectTransferHint(description: string): string {
+  const text = String(description || '')
+  if (!text) return ''
+  for (const hint of TRANSFER_HINTS) {
+    if (hint.re.test(text)) return hint.note
+  }
+  return ''
+}
+
 function pickString(...cells: unknown[]): string {
   for (const cell of cells) {
     const value = String(cell ?? '').trim()
@@ -238,7 +271,12 @@ function buildDraftItem(input: {
 }): PdfImportDraftItem | null {
   const { date, description, signed, explicitType, categories } = input
   if (!date || !description || !signed) return null
-  const type: 'receita' | 'despesa' = explicitType || (signed < 0 ? 'despesa' : 'receita')
+  // Transferência entre contas detectada na descrição vence o tipo por sinal:
+  // entra como type 'transferencia' (origem/destino são escolhidos na revisão).
+  const transferNote = detectTransferHint(description)
+  const type: 'receita' | 'despesa' | 'transferencia' = transferNote
+    ? 'transferencia'
+    : explicitType || (signed < 0 ? 'despesa' : 'receita')
   const amount = Math.abs(Math.round(signed * 100) / 100)
   if (amount <= 0) return null
   const item: PdfImportDraftItem = {
@@ -246,7 +284,11 @@ function buildDraftItem(input: {
     description: description.slice(0, 200),
     amount,
     type,
-    category_id: suggestCategory(description, type, categories),
+    category_id:
+      transferNote || type === 'transferencia'
+        ? ''
+        : suggestCategory(description, type as 'receita' | 'despesa', categories),
+    transfer_note: transferNote,
   }
   // Detecção de parcelamento (regex, sem IA): "LOJA - 3/6", "PARCELA 2/10",
   // "3X6", "12X" — o VALOR da linha já é o da parcela mensal (não multiplicar).

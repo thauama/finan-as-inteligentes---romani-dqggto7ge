@@ -24,10 +24,16 @@ routerAdd(
 
     const description = String(body.description || '').trim()
     const amount = Number(body.amount)
-    const type = body.type === 'receita' ? 'receita' : 'despesa'
+    const type =
+      body.type === 'receita'
+        ? 'receita'
+        : body.type === 'transferencia'
+          ? 'transferencia'
+          : 'despesa'
     const date = String(body.date || '').trim()
     const categoryId = String(body.category_id || '').trim()
     const accountId = String(body.account_id || '').trim()
+    const destinationId = String(body.destination_account_id || '').trim()
     const installments = Number(body.installments)
     // Status inicial das parcelas: em_aberto (default) ou quitado, conforme o
     // usuário escolher no modal — nunca gravamos outro valor.
@@ -73,6 +79,25 @@ routerAdd(
       }
       if (category.getString('type') !== type) {
         return e.badRequestError('A categoria escolhida não corresponde ao tipo do lançamento.')
+      }
+    }
+
+    // Transferência: destino obrigatório, distinto da origem e do mesmo usuário.
+    if (type === 'transferencia') {
+      if (!destinationId) {
+        return e.badRequestError('Informe a conta de destino da transferência.')
+      }
+      if (destinationId === accountId) {
+        return e.badRequestError('A conta de origem e a de destino devem ser diferentes.')
+      }
+      let destination = null
+      try {
+        destination = $app.findRecordById('accounts', destinationId)
+      } catch (_) {
+        return e.badRequestError('Conta de destino inválida.')
+      }
+      if (destination.getString('user') !== userId) {
+        return e.forbiddenError('Conta de destino não pertence ao usuário autenticado.')
       }
     }
 
@@ -126,7 +151,11 @@ routerAdd(
         record.set('amount', cents / 100)
         record.set('type', type)
         record.set('date', addMonths(date, n - 1) + ' 12:00:00.000Z')
-        if (categoryId) record.set('category', categoryId)
+        if (type === 'transferencia') {
+          record.set('destination_account', destinationId)
+        } else if (categoryId) {
+          record.set('category', categoryId)
+        }
         record.set('notes', 'Parcelamento manual — parcela ' + n + '/' + installments)
         // Parcelas nascem EM ABERTO (previstas): só contam como realizadas no
         // mês do vencimento quando o usuário marca pago/recebido (regra v0.0.21).

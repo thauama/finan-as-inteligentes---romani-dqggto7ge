@@ -2,7 +2,7 @@ import pb from '@/lib/pocketbase/client'
 import { ClientResponseError } from 'pocketbase'
 import type { TransactionInput, TransactionType } from '@/types/finance'
 
-export type PdfImportDraftType = Extract<TransactionType, 'receita' | 'despesa'>
+export type PdfImportDraftType = TransactionType
 
 export interface PdfImportDraftItem {
   date: string
@@ -11,6 +11,15 @@ export interface PdfImportDraftItem {
   type: PdfImportDraftType
   category_id: string
   category_name?: string
+  /**
+   * Transferência entre contas: origem e destino escolhidos na revisão
+   * (o documento normalmente indica só uma delas — a conta principal
+   * preenchida no topo completa o lado que faltar).
+   */
+  source_account_id?: string
+  destination_account_id?: string
+  /** Indício que marcou a linha como transferência (ex.: "TED", "Pix conta própria"). */
+  transfer_note?: string
   /** Parcela atual desta linha (1-based) — presente só quando é parcelada. */
   installment_current?: number
   /** Total de parcelas da compra — presente só quando é parcelada. */
@@ -116,7 +125,7 @@ function getGenericMessageForStatus(status: number): string {
 
 /**
  * Lê um PDF de fatura/extrato e devolve apenas um RASCUNHO de lançamentos
- * (receitas e despesas — transferências não fazem parte da importação).
+ * (receitas, despesas e transferências detectadas pelo backend).
  */
 export async function importPdf(
   file: File,
@@ -133,7 +142,9 @@ export async function importPdf(
       created: 0,
       draft: (raw?.draft || []).map((item) => ({
         ...item,
-        type: (item.type === 'receita' ? 'receita' : 'despesa') as PdfImportDraftType,
+        type: (item.type === 'receita' || item.type === 'transferencia'
+          ? item.type
+          : 'despesa') as PdfImportDraftType,
       })) as PdfImportDraftItem[],
     }
   } catch (err) {
@@ -169,7 +180,10 @@ export async function confirmPdfImport(
             description: item.description,
             amount: item.amount,
             type: item.type,
-            category_id: item.category_id,
+            category_id: item.type === 'transferencia' ? '' : item.category_id,
+            source_account_id: item.type === 'transferencia' ? item.source_account_id || '' : '',
+            destination_account_id:
+              item.type === 'transferencia' ? item.destination_account_id || '' : '',
             installment_current: item.installment_current || 0,
             installment_total: item.installment_total || 0,
           })),
