@@ -29,7 +29,7 @@ import {
 } from '@/components/ui/select'
 import { Button } from '@/components/ui/button'
 import { ArrowLeftRight } from 'lucide-react'
-import { pb } from '../../lib/pocketbase/client'
+import pb from '../../lib/pocketbase/client'
 import { getErrorMessage, extractFieldErrors } from '../../lib/pocketbase/errors'
 import type { Account, RecurringTransaction } from '../../types/finance'
 import { FREQUENCY_OPTIONS, CUSTOM_FREQUENCY } from './RecurringModal'
@@ -287,6 +287,12 @@ export function RecurringTransferModal({
                         inputMode="decimal"
                         placeholder="0,00"
                         {...field}
+                        value={
+                          field.value === undefined || field.value === null
+                            ? ''
+                            : String(field.value)
+                        }
+                        onChange={(e) => field.onChange(e.target.value)}
                       />
                     </FormControl>
                     <FormMessage />
@@ -301,7 +307,19 @@ export function RecurringTransferModal({
                   <FormItem>
                     <FormLabel>Dia do mês</FormLabel>
                     <FormControl>
-                      <Input type="number" min={1} max={31} inputMode="numeric" {...field} />
+                      <Input
+                        type="number"
+                        min={1}
+                        max={31}
+                        inputMode="numeric"
+                        {...field}
+                        value={
+                          field.value === undefined || field.value === null
+                            ? ''
+                            : String(field.value)
+                        }
+                        onChange={(e) => field.onChange(e.target.value)}
+                      />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -350,6 +368,12 @@ export function RecurringTransferModal({
                           inputMode="numeric"
                           placeholder="Ex.: 4"
                           {...field}
+                          value={
+                            field.value === undefined || field.value === null
+                              ? ''
+                              : String(field.value)
+                          }
+                          onChange={(e) => field.onChange(e.target.value)}
                         />
                       </FormControl>
                       <FormMessage />

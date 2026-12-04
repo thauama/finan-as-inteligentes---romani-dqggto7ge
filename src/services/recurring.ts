@@ -1,4 +1,4 @@
-import { pb } from '../lib/pocketbase/client'
+import pb from '../lib/pocketbase/client'
 import type { RecurringTransaction, RecurringTransactionInput } from '../types/finance'
 
 const COLLECTION = 'recurring_transactions'

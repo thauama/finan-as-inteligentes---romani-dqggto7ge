@@ -13,7 +13,7 @@ import {
   Trash2,
   Zap,
 } from 'lucide-react'
-import { pb } from '../lib/pocketbase/client'
+import pb from '../lib/pocketbase/client'
 import { useFinance } from '../contexts/FinanceContext'
 import { useRealtime } from '../hooks/use-realtime'
 import { toast } from '../hooks/use-toast'
@@ -279,7 +279,9 @@ export function RecorrentesPage() {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="truncate font-medium">{rec.description}</p>
-                    <Badge variant="outline">{frequencyLabel(rec)}</Badge>
+                    <Badge variant="outline">
+                      {frequencyLabel(rec.frequency, rec.interval_months)}
+                    </Badge>
                     {transfer && (
                       <Badge variant="secondary" className="gap-1">
                         <ArrowLeftRight className="h-3 w-3" />
@@ -339,7 +341,6 @@ export function RecorrentesPage() {
       <RecurringModal
         open={regularModalOpen}
         onOpenChange={setRegularModalOpen}
-        accounts={accounts}
         recurring={editing && !isTransfer({ type: editing.type }) ? editing : null}
         onSaved={() => void load()}
       />
