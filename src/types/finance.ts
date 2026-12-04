@@ -154,13 +154,15 @@ export interface RecurringTransaction extends RecordModel {
   start_date: string
   end_date?: string
   last_run?: string
-  category: string
+  category?: string
   account: string
+  destination_account?: string
   active: boolean
   user: string
   expand?: {
     category?: Category
     account?: Account
+    destination_account?: Account
   }
 }
 
@@ -173,8 +175,9 @@ export interface RecurringTransactionInput {
   day_of_month?: number
   start_date: string
   end_date?: string
-  category: string
+  category?: string
   account: string
+  destination_account?: string
   active?: boolean
 }
 

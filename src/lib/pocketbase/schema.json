@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-03T23:54:49.875Z",
+  "generatedAt": "2026-12-04T00:42:42.654Z",
   "collections": [
     {
       "name": "users",
@@ -506,7 +506,7 @@
           "type": "select",
           "required": true,
           "system": false,
-          "selectValues": ["receita", "despesa"]
+          "selectValues": ["receita", "despesa", "transferencia"]
         },
         {
           "name": "frequency",
@@ -551,14 +551,14 @@
         {
           "name": "category",
           "type": "relation",
-          "required": true,
+          "required": false,
           "system": false,
           "collectionRef": "categories"
         },
         {
           "name": "account",
           "type": "relation",
-          "required": true,
+          "required": false,
           "system": false,
           "collectionRef": "accounts"
         },
@@ -594,6 +594,13 @@
           "type": "number",
           "required": false,
           "system": false
+        },
+        {
+          "name": "destination_account",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "accounts"
         }
       ],
       "indexes": [

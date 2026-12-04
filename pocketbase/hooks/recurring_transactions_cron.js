@@ -102,6 +102,23 @@ cronAdd('recurring-transactions-daily', '0 12 * * *', () => {
     $app.save(txRecord)
   }
 
+  // Transferência recorrente: cria o lançamento type='transferencia' com a
+  // conta de origem em account e a de destino em destination_account — sem
+  // categoria e sem status (transferências ficam fora de previsto/realizado).
+  const createTransferTx = (userId, description, amount, fromAccountId, toAccountId, dueYMD) => {
+    const txCol = $app.findCollectionByNameOrId('transactions')
+    const txRecord = new Record(txCol)
+    txRecord.set('user', userId)
+    txRecord.set('description', description)
+    txRecord.set('amount', amount)
+    txRecord.set('type', 'transferencia')
+    txRecord.set('date', dueYMD + ' 12:00:00.000Z')
+    txRecord.set('account', fromAccountId)
+    txRecord.set('destination_account', toAccountId)
+    txRecord.set('notes', 'Lançamento gerado automaticamente por recorrência')
+    $app.save(txRecord)
+  }
+
   let createdCount = 0
   let skippedCount = 0
   let errorCount = 0
@@ -143,6 +160,19 @@ cronAdd('recurring-transactions-daily', '0 12 * * *', () => {
       const txType = item.getString('type')
       const categoryId = item.getString('category')
       const accountId = item.getString('account')
+      const isTransferRecurrence = txType === 'transferencia'
+      const destinationAccountId = isTransferRecurrence ? item.getString('destination_account') : ''
+      // Transferência sem conta de destino válida não pode gerar lançamento —
+      // reporta o erro e segue para as demais recorrências.
+      if (isTransferRecurrence && (!destinationAccountId || destinationAccountId === accountId)) {
+        errorCount++
+        console.log(
+          '[cron:recurring-transactions-daily] Recorrência de transferência ' +
+            recId +
+            ' inválida: destino ausente ou igual à origem.',
+        )
+        continue
+      }
 
       // Semanal/quinzenal: comportamento original (por last_run, sem geração futura)
       if (frequency === 'semanal' || frequency === 'quinzenal') {
@@ -168,6 +198,11 @@ cronAdd('recurring-transactions-daily', '0 12 * * *', () => {
             item.set('last_run', todayYMD + ' 12:00:00.000Z')
             $app.save(item)
             skippedCount++
+          } else if (isTransferRecurrence) {
+            createTransferTx(userId, description, amount, accountId, destinationAccountId, todayYMD)
+            createdCount++
+            item.set('last_run', todayYMD + ' 12:00:00.000Z')
+            $app.save(item)
           } else {
             createTx(userId, description, amount, txType, categoryId, accountId, todayYMD)
             createdCount++
@@ -219,7 +254,11 @@ cronAdd('recurring-transactions-daily', '0 12 * * *', () => {
           continue
         }
 
-        createTx(userId, description, amount, txType, categoryId, accountId, occYMD)
+        if (isTransferRecurrence) {
+          createTransferTx(userId, description, amount, accountId, destinationAccountId, occYMD)
+        } else {
+          createTx(userId, description, amount, txType, categoryId, accountId, occYMD)
+        }
         createdCount++
 
         item.set('last_run', occYMD + ' 12:00:00.000Z')
@@ -323,6 +362,23 @@ routerAdd(
       $app.save(txRecord)
     }
 
+    // Transferência recorrente: cria o lançamento type='transferencia' com a
+    // conta de origem em account e a de destino em destination_account — sem
+    // categoria e sem status (transferências ficam fora de previsto/realizado).
+    const createTransferTx = (userId, description, amount, fromAccountId, toAccountId, dueYMD) => {
+      const txCol = $app.findCollectionByNameOrId('transactions')
+      const txRecord = new Record(txCol)
+      txRecord.set('user', userId)
+      txRecord.set('description', description)
+      txRecord.set('amount', amount)
+      txRecord.set('type', 'transferencia')
+      txRecord.set('date', dueYMD + ' 12:00:00.000Z')
+      txRecord.set('account', fromAccountId)
+      txRecord.set('destination_account', toAccountId)
+      txRecord.set('notes', 'Lançamento gerado automaticamente por recorrência')
+      $app.save(txRecord)
+    }
+
     let createdCount = 0
     let skippedCount = 0
     let errorCount = 0
@@ -360,6 +416,21 @@ routerAdd(
         const txType = item.getString('type')
         const categoryId = item.getString('category')
         const accountId = item.getString('account')
+        const isTransferRecurrence = txType === 'transferencia'
+        const destinationAccountId = isTransferRecurrence
+          ? item.getString('destination_account')
+          : ''
+        // Transferência sem conta de destino válida não pode gerar lançamento —
+        // reporta o erro e segue para as demais recorrências.
+        if (isTransferRecurrence && (!destinationAccountId || destinationAccountId === accountId)) {
+          errorCount++
+          console.log(
+            '[recurring:process] Recorrência de transferência ' +
+              recId +
+              ' inválida: destino ausente ou igual à origem.',
+          )
+          continue
+        }
 
         if (frequency === 'semanal' || frequency === 'quinzenal') {
           if (startYMD && todayYMD < startYMD) {
@@ -388,6 +459,18 @@ routerAdd(
               item.set('last_run', todayYMD + ' 12:00:00.000Z')
               $app.save(item)
               skippedCount++
+            } else if (isTransferRecurrence) {
+              createTransferTx(
+                userId,
+                description,
+                amount,
+                accountId,
+                destinationAccountId,
+                todayYMD,
+              )
+              createdCount++
+              item.set('last_run', todayYMD + ' 12:00:00.000Z')
+              $app.save(item)
             } else {
               createTx(userId, description, amount, txType, categoryId, accountId, todayYMD)
               createdCount++
@@ -432,7 +515,11 @@ routerAdd(
             continue
           }
 
-          createTx(userId, description, amount, txType, categoryId, accountId, occYMD)
+          if (isTransferRecurrence) {
+            createTransferTx(userId, description, amount, accountId, destinationAccountId, occYMD)
+          } else {
+            createTx(userId, description, amount, txType, categoryId, accountId, occYMD)
+          }
           createdCount++
 
           item.set('last_run', occYMD + ' 12:00:00.000Z')

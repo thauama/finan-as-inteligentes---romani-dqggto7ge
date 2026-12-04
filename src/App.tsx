@@ -9,7 +9,7 @@ import OnboardingPage from '@/pages/Onboarding'
 import TransactionsPage from '@/pages/Transactions'
 import CategoriesPage from '@/pages/Categories'
 import ReportsPage from '@/pages/Reports'
-import RecurringPage from '@/pages/Recorrentes'
+import { RecorrentesPage } from '@/pages/Recorrentes'
 import AssistantPage from '@/pages/Assistant'
 import UsersPage from '@/pages/Users'
 import SettingsPage from '@/pages/Settings'
@@ -122,7 +122,7 @@ export default function App() {
             <Route index element={<Index />} />
             <Route path="inicio" element={<InicioPage />} />
             <Route path="lancamentos" element={<TransactionsPage />} />
-            <Route path="recorrentes" element={<RecurringPage />} />
+            <Route path="recorrentes" element={<RecorrentesPage />} />
             <Route path="categorias" element={<CategoriesPage />} />
             <Route path="relatorios" element={<ReportsPage />} />
             <Route path="assistente" element={<AssistantPage />} />
