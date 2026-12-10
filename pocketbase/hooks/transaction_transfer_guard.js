@@ -21,9 +21,35 @@ onRecordCreateRequest((e) => {
 onRecordUpdateRequest((e) => {
   const record = e.record
   if (record && record.getString('type') === 'transferencia') {
-    throw new BadRequestError(
-      'Transferências são editadas apenas pela rota dedicada de transferência.',
-    )
+    // BAIXA (quitação) é permitida pela API padrão: o app alterna o status
+    // (em_aberto <-> pago/recebido) direto no registro — sem isso a
+    // transferência nunca é quitada e o saldo nunca se move (bug 0.0.58).
+    // Libera SOMENTE quando a única diferença em relação ao original é o
+    // campo `status`; qualquer outra alteração segue bloqueada.
+    const original = record.original()
+    const onlyStatusChanged = (function () {
+      const watched = [
+        'description',
+        'amount',
+        'date',
+        'account',
+        'destination_account',
+        'notes',
+        'user',
+      ]
+      for (let i = 0; i < watched.length; i++) {
+        const field = watched[i]
+        const before = original ? String(original.getString(field) || '') : ''
+        const after = String(record.getString(field) || '')
+        if (before !== after) return false
+      }
+      return true
+    })()
+    if (!onlyStatusChanged) {
+      throw new BadRequestError(
+        'Transferências são editadas apenas pela rota dedicada de transferência.',
+      )
+    }
   }
   e.next()
 }, 'transactions')

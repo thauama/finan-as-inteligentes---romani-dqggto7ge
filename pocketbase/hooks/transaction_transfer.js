@@ -15,6 +15,12 @@ routerAdd('POST', '/backend/v1/transactions/transfer', (e) => {
   const date = String(body.date || '').trim()
   const description = String(body.description || '').trim()
   const notes = String(body.notes || '').trim()
+  // Status inicial — importação pode mandar quitado; manual nasce em_aberto.
+  const statusRaw = String(body.status || '').trim()
+  const status =
+    statusRaw === 'pago' || statusRaw === 'recebido' || statusRaw === 'em_aberto'
+      ? statusRaw
+      : 'em_aberto'
 
   if (!userId) {
     return e.json(401, { message: 'Sessão expirada. Faça login novamente.' })
@@ -74,6 +80,7 @@ routerAdd('POST', '/backend/v1/transactions/transfer', (e) => {
       outgoing.set('destination_account', destinationId)
       outgoing.set('notes', notes)
       outgoing.set('user', userId)
+      outgoing.set('status', status)
       txApp.save(outgoing)
       created = outgoing
     })
@@ -87,6 +94,7 @@ routerAdd('POST', '/backend/v1/transactions/transfer', (e) => {
       account: created.getString('account'),
       destination_account: created.getString('destination_account'),
       notes: created.getString('notes'),
+      status: created.getString('status'),
       user: created.getString('user'),
       collectionId: created.collection().id,
       collectionName: 'transactions',
@@ -118,6 +126,10 @@ routerAdd('PATCH', '/backend/v1/transactions/transfer/{id}', (e) => {
   const date = String(body.date || '').trim()
   const description = String(body.description || '').trim()
   const notes = String(body.notes || '').trim()
+  // Status opcional na edição (baixa/reabertura via modal de edição).
+  const statusRaw = String(body.status || '').trim()
+  const status =
+    statusRaw === 'pago' || statusRaw === 'recebido' || statusRaw === 'em_aberto' ? statusRaw : ''
 
   if (!userId) {
     return e.json(401, { message: 'Sessão expirada. Faça login novamente.' })
@@ -188,6 +200,9 @@ routerAdd('PATCH', '/backend/v1/transactions/transfer/{id}', (e) => {
       transfer.set('account', accountId)
       transfer.set('destination_account', destinationId)
       transfer.set('notes', notes)
+      if (status) {
+        transfer.set('status', status)
+      }
       txApp.save(transfer)
       updated = transfer
     })
@@ -201,6 +216,7 @@ routerAdd('PATCH', '/backend/v1/transactions/transfer/{id}', (e) => {
       account: updated.getString('account'),
       destination_account: updated.getString('destination_account'),
       notes: updated.getString('notes'),
+      status: updated.getString('status'),
       user: updated.getString('user'),
       collectionId: updated.collection().id,
       collectionName: 'transactions',

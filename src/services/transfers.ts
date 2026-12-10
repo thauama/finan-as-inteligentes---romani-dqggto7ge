@@ -1,6 +1,8 @@
 import pb from '@/lib/pocketbase/client'
 import type { Transaction } from '@/types/finance'
 
+import type { TransactionStatus } from '@/lib/transactionTypes'
+
 export interface TransferInput {
   from_account_id: string
   to_account_id: string
@@ -8,6 +10,8 @@ export interface TransferInput {
   date: string
   description?: string
   notes?: string
+  /** Status inicial da transferência (padrão: em_aberto). */
+  status?: TransactionStatus
 }
 
 export interface UpdateTransferInput extends TransferInput {
@@ -22,6 +26,7 @@ function transferPayload(input: TransferInput) {
     date: input.date,
     description: input.description,
     notes: input.notes,
+    status: input.status,
   }
 }
 
