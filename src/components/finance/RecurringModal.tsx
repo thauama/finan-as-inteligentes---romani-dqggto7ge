@@ -8,8 +8,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { useNavigate } from 'react-router-dom'
+import pb from '@/lib/pocketbase/client'
 import { useFinance } from '@/contexts/FinanceContext'
 import { extractFieldErrors, getErrorMessage, type FieldErrors } from '@/lib/pocketbase/errors'
+import { isSessionExpiredError } from '@/lib/pocketbase/sessionExpiry'
+import { SessionExpiryPanel } from '@/components/finance/SessionExpiryPanel'
 import { toDateInput, todayInput } from '@/lib/format'
 import { createRecurringTransaction, updateRecurringTransaction } from '@/services/recurring'
 import type {
@@ -96,7 +100,9 @@ export function RecurringModal({
   onSaved,
 }: RecurringModalProps) {
   const { accounts, categories } = useFinance()
+  const navigate = useNavigate()
   const [form, setForm] = useState<RecurringTransactionInput>(() => initialInput(defaultType))
+  const [sessionExpired, setSessionExpired] = useState(false)
   const [amountStr, setAmountStr] = useState('')
   // "Personalizado" revela o campo de intervalo em meses, editável pelo usuário.
   const [customIntervalStr, setCustomIntervalStr] = useState('4')
@@ -108,6 +114,7 @@ export function RecurringModal({
     if (!open) return
     setErrors({})
     setMessage('')
+    setSessionExpired(false)
     if (recurring) {
       const knownFrequency = FREQUENCY_OPTIONS.some(
         (option) => option.value === recurring.frequency,
@@ -204,6 +211,12 @@ export function RecurringModal({
     setSaving(true)
     setMessage('')
     try {
+      // Sem sessão válida nem tente criar: o painel de sessão expirada guia
+      // para o login (evita o 400 genérico "Failed to create record").
+      if (!pb.authStore.isValid || !pb.authStore.record?.id) {
+        setSessionExpired(true)
+        return
+      }
       const payload: RecurringTransactionInput = {
         ...form,
         amount: numAmount,
@@ -222,8 +235,16 @@ export function RecurringModal({
       onSaved?.(saved)
       onOpenChange(false)
     } catch (err) {
-      setErrors(extractFieldErrors(err))
-      setMessage(getErrorMessage(err))
+      if (isSessionExpiredError(err)) {
+        // Sessão caiu durante o salvar: painel dedicado com botão para o
+        // login — nunca o "Failed to create record" cru do PocketBase.
+        setSessionExpired(true)
+        setMessage('')
+        setErrors({})
+      } else {
+        setErrors(extractFieldErrors(err))
+        setMessage(getErrorMessage(err))
+      }
     } finally {
       setSaving(false)
     }
@@ -240,6 +261,16 @@ export function RecurringModal({
             Configure uma transação automática que o sistema lançará todo mês ou período programado.
           </DialogDescription>
         </DialogHeader>
+
+        {sessionExpired && (
+          <SessionExpiryPanel
+            onClose={() => onOpenChange(false)}
+            onLogin={() => {
+              onOpenChange(false)
+              navigate('/login')
+            }}
+          />
+        )}
 
         <form onSubmit={submit} className="space-y-4 pt-1">
           {/* Alternador Receita / Despesa */}

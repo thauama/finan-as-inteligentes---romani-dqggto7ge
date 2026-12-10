@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -31,6 +32,8 @@ import { Button } from '@/components/ui/button'
 import { ArrowLeftRight } from 'lucide-react'
 import pb from '../../lib/pocketbase/client'
 import { getErrorMessage, extractFieldErrors } from '../../lib/pocketbase/errors'
+import { isSessionExpiredError } from '../../lib/pocketbase/sessionExpiry'
+import { SessionExpiryPanel } from './SessionExpiryPanel'
 import type { Account, RecurringTransaction } from '../../types/finance'
 import { FREQUENCY_OPTIONS, CUSTOM_FREQUENCY } from './RecurringModal'
 import { toast } from '../../hooks/use-toast'
@@ -84,7 +87,9 @@ export function RecurringTransferModal({
   recurring,
   onSaved,
 }: RecurringTransferModalProps) {
+  const navigate = useNavigate()
   const [saving, setSaving] = useState(false)
+  const [sessionExpired, setSessionExpired] = useState(false)
 
   const defaultValues = useMemo<RecurringFormValues>(() => {
     if (recurring) {
@@ -131,6 +136,10 @@ export function RecurringTransferModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, recurring?.id])
 
+  useEffect(() => {
+    if (open) setSessionExpired(false)
+  }, [open])
+
   const watchType = form.watch('type')
   const watchFrequency = form.watch('frequency')
   const watchAccount = form.watch('account')
@@ -141,6 +150,12 @@ export function RecurringTransferModal({
   const onSubmit = async (values: RecurringFormValues) => {
     setSaving(true)
     try {
+      // Sem sessão válida nem tente criar: painel de sessão expirada guia
+      // para o login (evita o erro cru do PocketBase).
+      if (!pb.authStore.isValid || !pb.authStore.record?.id) {
+        setSessionExpired(true)
+        return
+      }
       const frequency = values.frequency
       const interval = frequency === CUSTOM_FREQUENCY ? (values.customInterval ?? 2) : 1
       const payload = {
@@ -175,13 +190,23 @@ export function RecurringTransferModal({
       onSaved?.()
       onOpenChange(false)
     } catch (err) {
-      const fieldErrors = extractFieldErrors(err)
-      if (fieldErrors) {
-        for (const [field, message] of Object.entries(fieldErrors)) {
-          form.setError(field as keyof RecurringFormValues, { message })
+      if (isSessionExpiredError(err)) {
+        // Sessão caiu durante o salvar: painel dedicado com botão para o
+        // login — nunca o erro cru do PocketBase.
+        setSessionExpired(true)
+      } else {
+        const fieldErrors = extractFieldErrors(err)
+        if (fieldErrors) {
+          for (const [field, message] of Object.entries(fieldErrors)) {
+            form.setError(field as keyof RecurringFormValues, { message })
+          }
         }
+        toast({
+          title: 'Erro ao salvar',
+          description: getErrorMessage(err),
+          variant: 'destructive',
+        })
       }
-      toast({ title: 'Erro ao salvar', description: getErrorMessage(err), variant: 'destructive' })
     } finally {
       setSaving(false)
     }
@@ -199,6 +224,16 @@ export function RecurringTransferModal({
             Os lançamentos de transferência são gerados automaticamente nas datas da recorrência.
           </DialogDescription>
         </DialogHeader>
+
+        {sessionExpired && (
+          <SessionExpiryPanel
+            onClose={() => onOpenChange(false)}
+            onLogin={() => {
+              onOpenChange(false)
+              navigate('/login')
+            }}
+          />
+        )}
 
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">

@@ -18,14 +18,21 @@ export async function listRecurringTransactions(): Promise<RecurringTransaction[
 export async function createRecurringTransaction(
   input: RecurringTransactionInput,
 ): Promise<RecurringTransaction> {
-  return pb.collection(COLLECTION).create(input, { expand: EXPAND })
+  // `user` é obrigatório no backend (regra create: user = @request.auth.id):
+  // sem ele o PocketBase devolve o 400 genérico "Failed to create record."
+  // — era o motivo de não conseguir salvar recorrência pela aba Recorrentes.
+  const user = pb.authStore.record?.id
+  return pb.collection(COLLECTION).create(user ? { ...input, user } : input, { expand: EXPAND })
 }
 
 export async function updateRecurringTransaction(
   id: string,
   input: Partial<RecurringTransactionInput>,
 ): Promise<RecurringTransaction> {
-  return pb.collection(COLLECTION).update(id, input, { expand: EXPAND })
+  // Idem criação: mantém o dono do registro, nunca reenvia um `user` vazio.
+  const user = pb.authStore.record?.id
+  const payload = user ? { ...input, user } : input
+  return pb.collection(COLLECTION).update(id, payload, { expand: EXPAND })
 }
 
 export async function toggleRecurringActive(
