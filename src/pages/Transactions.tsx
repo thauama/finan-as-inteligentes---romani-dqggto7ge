@@ -1154,15 +1154,11 @@ function TransactionRow({
         {brl.format(transaction.amount)}
       </td>
       <td className="px-3 py-4">
-        {transfer ? (
-          <span className="text-xs text-fin-muted">—</span>
-        ) : (
-          <StatusBadge
-            status={transaction.status}
-            type={transaction.type}
-            onToggle={() => onToggleStatus?.()}
-          />
-        )}
+        <StatusBadge
+          status={transaction.status}
+          type={transaction.type}
+          onToggle={() => onToggleStatus?.()}
+        />
       </td>
       <td className="px-3 py-4">
         <ActionMenu
@@ -1263,17 +1259,11 @@ function TransactionCard({
                 Comprovante
               </button>
             )}
-            {transfer ? (
-              <span className="fin-badge fin-badge-neutral">Transferência</span>
-            ) : (
-              onToggleStatus && (
-                <StatusBadge
-                  status={transaction.status}
-                  type={transaction.type}
-                  onToggle={onToggleStatus}
-                />
-              )
-            )}
+            <StatusBadge
+              status={transaction.status}
+              type={transaction.type}
+              onToggle={() => onToggleStatus?.()}
+            />
             <div className="ml-auto">
               <ActionMenu
                 onEdit={onEdit}

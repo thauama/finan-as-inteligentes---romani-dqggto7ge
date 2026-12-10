@@ -239,6 +239,7 @@ export function TransactionModal({
             date: form.date,
             description: form.description,
             notes: form.notes,
+            status: form.status || 'em_aberto',
           })
         } else {
           saved = await createTransfer({
@@ -248,6 +249,7 @@ export function TransactionModal({
             date: form.date,
             description: form.description,
             notes: form.notes,
+            status: form.status || 'em_aberto',
           })
         }
       } else {
@@ -485,7 +487,7 @@ export function TransactionModal({
             </>
           )}
 
-          {!isTransfer && !groupMode && (
+          {!groupMode && (
             <Field label="Status" error={errors.status}>
               <select
                 className="field"
@@ -493,15 +495,17 @@ export function TransactionModal({
                 onChange={(event) => set('status', event.target.value as TransactionStatus)}
               >
                 <option value="em_aberto">
-                  Em aberto — ainda não {form.type === 'receita' ? 'recebi' : 'paguei'}
+                  Em aberto — ainda não{' '}
+                  {isTransfer ? 'transferi' : form.type === 'receita' ? 'recebi' : 'paguei'}
                 </option>
                 <option value={form.type === 'receita' ? 'recebido' : 'pago'}>
                   {form.type === 'receita' ? 'Recebido' : 'Pago'}
                 </option>
               </select>
               <span className="mt-1.5 block text-xs text-fin-muted">
-                Em aberto entra na Previsão; {form.type === 'receita' ? 'recebido' : 'pago'} conta
-                como realizado.
+                Em aberto entra na Previsão;{' '}
+                {isTransfer ? 'pago' : form.type === 'receita' ? 'recebido' : 'pago'} conta como
+                realizado.
               </span>
             </Field>
           )}
