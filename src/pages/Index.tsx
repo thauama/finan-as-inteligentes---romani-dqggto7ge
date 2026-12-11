@@ -35,6 +35,7 @@ import {
 
 import { AccountDeleteModal } from '@/components/finance/AccountDeleteModal'
 import { AccountModal } from '@/components/finance/AccountModal'
+import { PayInvoiceModal } from '@/components/finance/PayInvoiceModal'
 import { openGlobalTransaction } from '@/components/Layout'
 import { useAuth } from '@/contexts/AuthContext'
 import { useFinance } from '@/contexts/FinanceContext'
@@ -85,6 +86,7 @@ export default function Index() {
   const [accountMenu, setAccountMenu] = useState<string | null>(null)
   const [deletingAccount, setDeletingAccount] = useState<Account | null>(null)
   const [editingAccount, setEditingAccount] = useState<Account | null>(null)
+  const [payingCard, setPayingCard] = useState<Account | null>(null)
 
   const month = currentMonth()
 
@@ -481,6 +483,14 @@ export default function Index() {
                 onMenuToggle={() =>
                   setAccountMenu((current) => (current === account.id ? null : account.id))
                 }
+                onPayInvoice={
+                  account.type === 'cartao'
+                    ? () => {
+                        setAccountMenu(null)
+                        setPayingCard(account)
+                      }
+                    : undefined
+                }
                 onEdit={() => {
                   setAccountMenu(null)
                   setEditingAccount(account)
@@ -852,6 +862,17 @@ export default function Index() {
           void reload()
         }}
       />
+      <PayInvoiceModal
+        card={payingCard}
+        transactions={transactions}
+        open={Boolean(payingCard)}
+        onOpenChange={(open) => {
+          if (!open) setPayingCard(null)
+        }}
+        onPaid={() => {
+          void reload()
+        }}
+      />
       <AccountModal
         account={editingAccount}
         open={accountModal}
@@ -874,12 +895,14 @@ function AccountRow({
   account,
   menuOpen,
   onMenuToggle,
+  onPayInvoice,
   onEdit,
   onDelete,
 }: {
   account: Account & { balance: number }
   menuOpen: boolean
   onMenuToggle: () => void
+  onPayInvoice?: () => void
   onEdit: () => void
   onDelete: () => void
 }) {
@@ -913,6 +936,16 @@ function AccountRow({
               className="fixed inset-0 z-40 cursor-default"
             />
             <div className="absolute right-0 top-9 z-50 w-40 overflow-hidden rounded-xl border border-fin-border bg-white py-1 shadow-lg">
+              {onPayInvoice && (
+                <button
+                  type="button"
+                  onClick={onPayInvoice}
+                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-fin-text transition hover:bg-fin-surface"
+                >
+                  <CreditCard className="h-3.5 w-3.5" />
+                  Pagar fatura
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onEdit}
