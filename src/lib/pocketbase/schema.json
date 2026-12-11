@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-11T15:52:31.383Z",
+  "generatedAt": "2026-12-11T16:24:03.700Z",
   "collections": [
     {
       "name": "users",
@@ -265,6 +265,13 @@
           "required": false,
           "system": false,
           "selectValues": ["pago", "recebido", "em_aberto"]
+        },
+        {
+          "name": "recurring_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "recurring_transactions"
         }
       ],
       "indexes": [
@@ -272,7 +279,8 @@
         "CREATE INDEX idx_transactions_date ON transactions (date)",
         "CREATE INDEX idx_transactions_type ON transactions (type)",
         "CREATE INDEX idx_transactions_category ON transactions (category)",
-        "CREATE INDEX idx_transactions_account ON transactions (account)"
+        "CREATE INDEX idx_transactions_account ON transactions (account)",
+        "CREATE INDEX `idx_transactions_recurring_id` ON `transactions` (recurring_id)"
       ]
     },
     {

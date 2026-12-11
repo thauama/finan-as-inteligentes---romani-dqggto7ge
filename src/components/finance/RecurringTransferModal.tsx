@@ -38,6 +38,7 @@ import type { Account, RecurringTransaction } from '../../types/finance'
 import { FREQUENCY_OPTIONS, CUSTOM_FREQUENCY } from './RecurringModal'
 import { toast } from '../../hooks/use-toast'
 import { todayInput } from '../../lib/format'
+import { syncRecurringTransactions } from '../../services/recurring'
 
 const recurringSchema = z
   .object({
@@ -179,7 +180,21 @@ export function RecurringTransferModal({
 
       if (recurring) {
         await pb.collection('recurring_transactions').update(recurring.id, recordPayload)
-        toast({ title: 'Recorrência atualizada', description: 'As alterações foram salvas.' })
+        // Editou: propaga para os lançamentos já gerados que seguem em aberto
+        // (valor, descrição, conta de origem/destino, dia do mês) e gera os
+        // futuros que faltam — sem duplicar. Falha aqui não desfaz a edição.
+        let syncWarning = ''
+        try {
+          const sync = await syncRecurringTransactions(recurring.id)
+          syncWarning = sync.message || ''
+        } catch {
+          syncWarning =
+            'Não foi possível atualizar os lançamentos já gerados agora — tente editar novamente ou aguarde a sincronização diária.'
+        }
+        toast({
+          title: 'Recorrência atualizada',
+          description: syncWarning || 'As alterações foram salvas.',
+        })
       } else {
         await pb.collection('recurring_transactions').create(recordPayload)
         toast({

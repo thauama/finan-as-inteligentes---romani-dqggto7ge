@@ -50,3 +50,15 @@ export async function deleteRecurringTransaction(id: string): Promise<void> {
 export async function triggerProcessRecurring(): Promise<void> {
   await pb.send('/backend/v1/recurring/process', { method: 'POST' })
 }
+
+/**
+ * Propaga a edição de uma recorrência para os lançamentos já gerados que
+ * seguem em aberto (valor, descrição, conta(s), categoria, dia do mês) e gera
+ * as ocorrências futuras que faltam — sem duplicar. Rota dedicada no backend
+ * (pocketbase/hooks/recurrings_sync.js).
+ */
+export async function syncRecurringTransactions(
+  id: string,
+): Promise<{ updated: number; created: number; skipped: number; message?: string }> {
+  return pb.send(`/backend/v1/recurrings/${id}/sync`, { method: 'POST' })
+}

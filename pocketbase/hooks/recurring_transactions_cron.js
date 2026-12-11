@@ -59,6 +59,10 @@ cronAdd('recurring-transactions-daily', '0 12 * * *', () => {
   // ---- Processamento (inline, obrigatório no JSVM) ----
   const pad = (n) => String(n).padStart(2, '0')
 
+  // Recorrência "corrente" (setada no loop): os helpers de criação gravam o
+  // vínculo transactions.recurring_id com este valor.
+  let currentRecId = ''
+
   // Dia efetivo de vencimento num mês (clampa para o último dia do mês)
   const effectiveDayFor = (year, monthIdx, day) => {
     const daysInMonth = new Date(Date.UTC(year, monthIdx + 1, 0)).getUTCDate()
@@ -107,6 +111,7 @@ cronAdd('recurring-transactions-daily', '0 12 * * *', () => {
     txRecord.set('account', accountId)
     txRecord.set('notes', 'Lançamento gerado automaticamente por recorrência')
     txRecord.set('status', 'em_aberto')
+    txRecord.set('recurring_id', currentRecId)
     $app.save(txRecord)
   }
 
@@ -126,6 +131,7 @@ cronAdd('recurring-transactions-daily', '0 12 * * *', () => {
     txRecord.set('destination_account', toAccountId)
     txRecord.set('notes', 'Lançamento gerado automaticamente por recorrência')
     txRecord.set('status', 'em_aberto')
+    txRecord.set('recurring_id', currentRecId)
     $app.save(txRecord)
   }
 
@@ -136,6 +142,7 @@ cronAdd('recurring-transactions-daily', '0 12 * * *', () => {
   for (let i = 0; i < recurrings.length; i++) {
     const item = recurrings[i]
     const recId = item.id
+    currentRecId = recId
     const recDesc = item.getString('description')
     const userId = item.getString('user')
 
@@ -326,6 +333,10 @@ routerAdd(
 
     const pad = (n) => String(n).padStart(2, '0')
 
+    // Recorrência "corrente" (setada no loop): os helpers de criação gravam o
+    // vínculo transactions.recurring_id com este valor.
+    let currentRecId = ''
+
     const effectiveDayFor = (year, monthIdx, day) => {
       const daysInMonth = new Date(Date.UTC(year, monthIdx + 1, 0)).getUTCDate()
       return Math.min(day, daysInMonth)
@@ -372,6 +383,7 @@ routerAdd(
       txRecord.set('account', accountId)
       txRecord.set('notes', 'Lançamento gerado automaticamente por recorrência')
       txRecord.set('status', 'em_aberto')
+      txRecord.set('recurring_id', currentRecId)
       $app.save(txRecord)
     }
 
@@ -391,6 +403,7 @@ routerAdd(
       txRecord.set('destination_account', toAccountId)
       txRecord.set('notes', 'Lançamento gerado automaticamente por recorrência')
       txRecord.set('status', 'em_aberto')
+      txRecord.set('recurring_id', currentRecId)
       $app.save(txRecord)
     }
 
@@ -401,6 +414,7 @@ routerAdd(
     for (let i = 0; i < recurrings.length; i++) {
       const item = recurrings[i]
       const recId = item.id
+      currentRecId = recId
       const recDesc = item.getString('description')
       const userId = item.getString('user')
 

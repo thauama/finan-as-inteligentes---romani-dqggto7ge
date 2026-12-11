@@ -14,8 +14,13 @@ import { useFinance } from '@/contexts/FinanceContext'
 import { extractFieldErrors, getErrorMessage, type FieldErrors } from '@/lib/pocketbase/errors'
 import { isSessionExpiredError } from '@/lib/pocketbase/sessionExpiry'
 import { SessionExpiryPanel } from '@/components/finance/SessionExpiryPanel'
+import { toast } from '@/hooks/use-toast'
 import { toDateInput, todayInput } from '@/lib/format'
-import { createRecurringTransaction, updateRecurringTransaction } from '@/services/recurring'
+import {
+  createRecurringTransaction,
+  syncRecurringTransactions,
+  updateRecurringTransaction,
+} from '@/services/recurring'
 import type {
   RecurringFrequency,
   RecurringTransaction,
@@ -232,7 +237,22 @@ export function RecurringModal({
       const saved = recurring
         ? await updateRecurringTransaction(recurring.id, payload)
         : await createRecurringTransaction(payload)
+      // Editou: propaga para os lançamentos já gerados que seguem em aberto
+      // (valor, descrição, conta, categoria, dia do mês) e gera os futuros que
+      // faltam — sem duplicar. Falha aqui não desfaz a edição: o cron diário
+      // cobre a geração futura; o sync é retry na próxima edição.
+      let syncWarning = ''
+      if (recurring) {
+        try {
+          const sync = await syncRecurringTransactions(saved.id)
+          syncWarning = sync.message || ''
+        } catch {
+          syncWarning =
+            'Não foi possível atualizar os lançamentos já gerados agora — tente editar novamente ou aguarde a sincronização diária.'
+        }
+      }
       onSaved?.(saved)
+      if (syncWarning) toast({ title: 'Recorrência atualizada', description: syncWarning })
       onOpenChange(false)
     } catch (err) {
       if (isSessionExpiredError(err)) {
