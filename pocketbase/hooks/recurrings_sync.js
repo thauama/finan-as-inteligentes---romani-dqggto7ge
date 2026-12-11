@@ -14,6 +14,15 @@
 // O vínculo lançamento↔recorrência é o campo transactions.recurring_id
 // (migrações 0043/0044), gravado pelo cron e pela própria rota ao criar.
 //
+// v0.0.71 — CORREÇÃO DA DUPLICAÇÃO: o callback de $app.runInTransaction NÃO
+// pode RETORNAR um valor no JSVM (goja lança "could not convert [object Object]
+// to error" e a transação inteira é revertida). Antes, TODA sync falhava com
+// esse erro (comprovado nos logs de 11/12/2026): nada era atualizado, e o
+// "Sincronizar agora" do usuário (dedup antiga por descrição+categoria+conta)
+// gerava um segundo conjunto de lançamentos futuros. Agora os contadores
+// voltam por variável de closure (mesmo padrão de transaction_transfer.js) e
+// o last_run avança DENTRO da transação — tudo ou nada, sem estado pela metade.
+//
 // REGRA DO JSVM (PocketBase v0.36): todo o código vive DENTRO do callback —
 // nenhuma função/constante top-level é visível dentro dele. Parâmetro de rota
 // é e.request.pathValue('id') — e.requestPathValue NÃO existe.
@@ -78,12 +87,16 @@ routerAdd(
         )
       }
 
-      let updatedCount = 0
-      let createdCount = 0
-      let skippedCount = 0
-      let lastOccYMD = ''
+      // Resultado volta por CLOSURE — nunca pelo retorno do callback de
+      // runInTransaction (goja: "could not convert [object Object] to error").
+      const counts = { updated: 0, created: 0, skipped: 0 }
 
-      const result = $app.runInTransaction((txApp) => {
+      $app.runInTransaction((txApp) => {
+        let updatedCount = 0
+        let createdCount = 0
+        let skippedCount = 0
+        let lastOccYMD = ''
+
         // ---------- 1. Adota lançamentos órfãos desta recorrência ----------
         // Gerados pelo cron ANTIGO (sem recurring_id) e com descrição que já
         // mudou (recorrência renomeada): casamento por TOKENS normalizados —
@@ -209,10 +222,11 @@ routerAdd(
           updatedCount++
         }
 
-        // ---------- 2. Gera as ocorrências futuras que faltam ----------
+        // ---------- 3. Gera as ocorrências futuras que faltam ----------
         // Semanal/quinzenal continua por last_run no cron diário — nada a fazer aqui.
         if (!isMonthlyKind) {
-          return { updated: updatedCount, created: 0, skipped: 0 }
+          counts.updated = updatedCount
+          return
         }
 
         const now = new Date()
@@ -226,7 +240,8 @@ routerAdd(
 
         // Dedup idempotente: um lançamento por recorrência/mês. Conta tanto os
         // já vinculados (recurring_id) quanto os existentes antigos ainda sem
-        // vínculo (mesma user+descrição+conta) — nunca duplica.
+        // vínculo (mesma user+descrição+conta) — nunca duplica, mesmo quando a
+        // edição mudou descrição/conta (vínculo recurring_id resolve).
         const hasTxInMonth = (year, monthIdx) => {
           const safeDesc = recDescription.replace(/'/g, "\\'")
           const monthStart = String(year) + '-' + String(monthIdx + 1).padStart(2, '0') + '-01'
@@ -313,30 +328,33 @@ routerAdd(
           if (occYMD > lastOccYMD) lastOccYMD = occYMD
         }
 
-        return { updated: updatedCount, created: createdCount, skipped: skippedCount }
-      })
-
-      // Avança last_run até a ocorrência mais recente já alcançada (mesma regra
-      // do cron), para o cron diário não reprocessar meses passados.
-      if (lastOccYMD) {
-        const lastRunStr = recurring.getString('last_run')
-        const lastRunYMD = lastRunStr ? lastRunStr.slice(0, 10) : ''
-        if (!lastRunYMD || lastRunYMD < lastOccYMD) {
-          recurring.set('last_run', lastOccYMD + ' 12:00:00.000Z')
-          $app.save(recurring)
+        // Avança last_run até a ocorrência mais recente já alcançada (mesma
+        // regra do cron), para o cron diário não reprocessar meses passados —
+        // DENTRO da transação: tudo ou nada.
+        if (lastOccYMD) {
+          const lastRunStr = recurring.getString('last_run')
+          const lastRunYMD = lastRunStr ? lastRunStr.slice(0, 10) : ''
+          if (!lastRunYMD || lastRunYMD < lastOccYMD) {
+            recurring.set('last_run', lastOccYMD + ' 12:00:00.000Z')
+            txApp.save(recurring)
+          }
         }
-      }
+
+        counts.updated = updatedCount
+        counts.created = createdCount
+        counts.skipped = skippedCount
+      })
 
       return e.json(200, {
         success: true,
-        updated: result.updated,
-        created: result.created,
-        skipped: result.skipped,
+        updated: counts.updated,
+        created: counts.created,
+        skipped: counts.skipped,
         message:
           'Recorrência sincronizada: ' +
-          result.updated +
+          counts.updated +
           ' lançamento(s) em aberto atualizado(s) e ' +
-          result.created +
+          counts.created +
           ' novo(s) gerado(s).',
       })
     } catch (error) {

@@ -9,18 +9,21 @@
 // cada 3 meses; uma anual, uma por ano. Cada ocorrência cai no dia day_of_month do
 // mês de vencimento (clampado ao último dia de meses curtos).
 //
-// Idempotente: só cria o lançamento se AINDA não existir, na mesma conta, mesma
-// categoria e mesma descrição, uma transação naquele mês (dedup por recorrência+data) —
-// rodar 2x no mesmo dia não duplica nada. last_run avança até a ocorrência mais
-// recente já alcançada (no máximo o mês corrente, nunca um lançamento futuro).
+// Idempotente: só cria o lançamento se AINDA não existir um da MESMA recorrência
+// naquele mês (dedup por recurring_id OU user+descrição+conta+categoria para os
+// antigos sem vínculo) — rodar 2x não duplica nada. v0.0.71: a dedup antiga casava
+// só por descrição+categoria+conta; quando a recorrência era EDITADA (mudava
+// descrição/categoria/conta), ela não encontrava os lançamentos já gerados e criava
+// um segundo conjunto — era a duplicação relatada. Agora casa primeiro pelo vínculo
+// transactions.recurring_id. last_run avança até a ocorrência mais recente já
+// alcançada (no máximo o mês corrente, nunca um lançamento futuro).
 //
 // STATUS: todo lançamento gerado (despesa, receita e transferência) nasce
-// status='em_aberto' (previsto) — mesmo valor/formato usado pelas parcelas do
-// modal e pela importação de fatura. Lançamentos JÁ EXISTENTES não são tocados:
+// status='em_aberto' (previsto). Lançamentos JÁ EXISTENTES não são tocados:
 // a dedup por recorrência+mês os pula, então o que o usuário marcou como
 // pago/recebido manualmente permanece como está.
 //
-// IMPORTANTE (JSVM do PocketBase): TODA a lógica vive DENTRO do corpo de cada callback.
+// IMPORTANTE (JSVM do PocketBase): TODA a lógica vive DENTRO de cada callback.
 // Funções/constantes top-level NÃO são visíveis dentro dos callbacks (Hook scoping error).
 // Por isso a mesma lógica aparece duplicada no callback do cron e no callback da rota.
 
@@ -70,7 +73,11 @@ cronAdd('recurring-transactions-daily', '0 12 * * *', () => {
   }
 
   // Existe lançamento desta recorrência neste mês (dedup idempotente)?
-  const hasTxInMonth = (userId, categoryId, accountId, description, year, monthIdx) => {
+  // v0.0.71: casa também pelo VÍNCULO recurring_id — quando a recorrência foi
+  // editada (descrição/categoria/conta mudaram), a dedup antiga por
+  // descrição+categoria+conta não encontrava os lançamentos já gerados e criava
+  // um segundo conjunto (causa das duplicatas relatadas).
+  const hasTxInMonth = (userId, categoryId, accountId, description, year, monthIdx, recId) => {
     const safeDesc = description.replace(/'/g, "\\'")
     const monthStart = year + '-' + pad(monthIdx + 1) + '-01'
     const nextMonthIdx = monthIdx + 1
@@ -80,17 +87,19 @@ cronAdd('recurring-transactions-daily', '0 12 * * *', () => {
       'transactions',
       "user = '" +
         userId +
-        "' && category = '" +
-        categoryId +
-        "' && account = '" +
-        accountId +
         "' && date >= '" +
         monthStart +
         " 00:00:00.000Z' && date < '" +
         monthEnd +
-        " 00:00:00.000Z' && description = '" +
+        " 00:00:00.000Z' && (recurring_id = '" +
+        (recId || currentRecId) +
+        "' || (category = '" +
+        categoryId +
+        "' && account = '" +
+        accountId +
+        "' && description = '" +
         safeDesc +
-        "'",
+        "'))",
       '',
       1,
       0,
@@ -210,7 +219,15 @@ cronAdd('recurring-transactions-daily', '0 12 * * *', () => {
           if (endYMD && todayYMD > endYMD) {
             skippedCount++
           } else if (
-            hasTxInMonth(userId, categoryId, accountId, description, currentYear, currentMonthIdx)
+            hasTxInMonth(
+              userId,
+              categoryId,
+              accountId,
+              description,
+              currentYear,
+              currentMonthIdx,
+              recId,
+            )
           ) {
             item.set('last_run', todayYMD + ' 12:00:00.000Z')
             $app.save(item)
@@ -261,7 +278,7 @@ cronAdd('recurring-transactions-daily', '0 12 * * *', () => {
 
         // Dedup: um lançamento por recorrência/mês — lançamentos existentes
         // (inclusive os quitados manualmente) NUNCA são alterados.
-        if (hasTxInMonth(userId, categoryId, accountId, description, occYear, occMonthIdx)) {
+        if (hasTxInMonth(userId, categoryId, accountId, description, occYear, occMonthIdx, recId)) {
           const lastRunStr = item.getString('last_run')
           const lastRunYMD = lastRunStr ? lastRunStr.slice(0, 10) : ''
           if (!lastRunYMD || lastRunYMD < occYMD) {
@@ -342,7 +359,9 @@ routerAdd(
       return Math.min(day, daysInMonth)
     }
 
-    const hasTxInMonth = (userId, categoryId, accountId, description, year, monthIdx) => {
+    // Dedup idempotente — v0.0.71: casa também pelo vínculo recurring_id
+    // (mesma correção do cron; ver comentário lá).
+    const hasTxInMonth = (userId, categoryId, accountId, description, year, monthIdx, recId) => {
       const safeDesc = description.replace(/'/g, "\\'")
       const monthStart = year + '-' + pad(monthIdx + 1) + '-01'
       const nextMonthIdx = monthIdx + 1
@@ -352,17 +371,19 @@ routerAdd(
         'transactions',
         "user = '" +
           userId +
-          "' && category = '" +
-          categoryId +
-          "' && account = '" +
-          accountId +
           "' && date >= '" +
           monthStart +
           " 00:00:00.000Z' && date < '" +
           monthEnd +
-          " 00:00:00.000Z' && description = '" +
+          " 00:00:00.000Z' && (recurring_id = '" +
+          (recId || currentRecId) +
+          "' || (category = '" +
+          categoryId +
+          "' && account = '" +
+          accountId +
+          "' && description = '" +
           safeDesc +
-          "'",
+          "'))",
         '',
         1,
         0,
@@ -483,7 +504,15 @@ routerAdd(
             if (endYMD && todayYMD > endYMD) {
               skippedCount++
             } else if (
-              hasTxInMonth(userId, categoryId, accountId, description, currentYear, currentMonthIdx)
+              hasTxInMonth(
+                userId,
+                categoryId,
+                accountId,
+                description,
+                currentYear,
+                currentMonthIdx,
+                recId,
+              )
             ) {
               item.set('last_run', todayYMD + ' 12:00:00.000Z')
               $app.save(item)
@@ -535,7 +564,9 @@ routerAdd(
 
           // Dedup: lançamentos existentes (inclusive os quitados manualmente)
           // NUNCA são alterados — a recorrência só cria o que ainda não existe.
-          if (hasTxInMonth(userId, categoryId, accountId, description, occYear, occMonthIdx)) {
+          if (
+            hasTxInMonth(userId, categoryId, accountId, description, occYear, occMonthIdx, recId)
+          ) {
             const lastRunStr = item.getString('last_run')
             const lastRunYMD = lastRunStr ? lastRunStr.slice(0, 10) : ''
             if (!lastRunYMD || lastRunYMD < occYMD) {

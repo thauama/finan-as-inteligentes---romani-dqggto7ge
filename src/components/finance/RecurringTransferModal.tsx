@@ -187,9 +187,16 @@ export function RecurringTransferModal({
         try {
           const sync = await syncRecurringTransactions(recurring.id)
           syncWarning = sync.message || ''
-        } catch {
-          syncWarning =
-            'Não foi possível atualizar os lançamentos já gerados agora — tente editar novamente ou aguarde a sincronização diária.'
+        } catch (syncErr) {
+          // 401 no sync (sessão caiu entre salvar e sincronizar): painel de
+          // sessão expirada com botão para o login — nunca aviso genérico.
+          if (isSessionExpiredError(syncErr)) {
+            setSessionExpired(true)
+            syncWarning = ''
+          } else {
+            syncWarning =
+              'Não foi possível atualizar os lançamentos já gerados agora — tente editar novamente ou aguarde a sincronização diária.'
+          }
         }
         toast({
           title: 'Recorrência atualizada',
