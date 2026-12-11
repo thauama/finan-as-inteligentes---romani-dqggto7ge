@@ -5,23 +5,31 @@
 // Como SELECT rejeita valores fora da lista (era isso que bloqueava o usuário
 // ao salvar Bimestral/Trimestral/Semestral), o campo passa a ser TEXT, aceitando
 // qualquer rótulo. Idempotente: só converte se ainda estiver como select.
-migrate((app) => {
-  const col = app.findCollectionByNameOrId('recurring_transactions')
-  const field = col.fields.getByName('frequency')
-  if (!field || field.type !== 'select') return // já convertido
-  const idx = col.fields.indexOf(field)
-  col.fields.remove(idx)
-  col.fields.insert(idx, new TextField({ name: 'frequency', required: true }))
-  app.save(col)
-}, (app) => {
-  const col = app.findCollectionByNameOrId('recurring_transactions')
-  const field = col.fields.getByName('frequency')
-  if (!field || field.type !== 'text') return
-  const idx = col.fields.indexOf(field)
-  col.fields.remove(idx)
-  col.fields.insert(
-    idx,
-    new SelectField({ name: 'frequency', required: true, maxSelect: 1, values: ['mensal', 'semanal', 'quinzenal', 'anual'] }),
-  )
-  app.save(col)
-})
+migrate(
+  (app) => {
+    const col = app.findCollectionByNameOrId('recurring_transactions')
+    const field = col.fields.getByName('frequency')
+    if (!field || field.type !== 'select') return // já convertido
+    const idx = col.fields.indexOf(field)
+    col.fields.remove(idx)
+    col.fields.insert(idx, new TextField({ name: 'frequency', required: true }))
+    app.save(col)
+  },
+  (app) => {
+    const col = app.findCollectionByNameOrId('recurring_transactions')
+    const field = col.fields.getByName('frequency')
+    if (!field || field.type !== 'text') return
+    const idx = col.fields.indexOf(field)
+    col.fields.remove(idx)
+    col.fields.insert(
+      idx,
+      new SelectField({
+        name: 'frequency',
+        required: true,
+        maxSelect: 1,
+        values: ['mensal', 'semanal', 'quinzenal', 'anual'],
+      }),
+    )
+    app.save(col)
+  },
+)
