@@ -1,17 +1,21 @@
 // Rota de PAGAMENTO DE FATURA de cartão.
 // POST /backend/v1/cards/{id}/pay-invoice
 //
-// Body: { payment_account_id, amount, date }
+// Body: { payment_account_id, amount, date, due_date }
 // Fluxo ATÔMICO (uma transação só):
 //   1. Valida que o cartão existe, é type='cartao' e pertence ao usuário, e
 //      que a conta de pagamento existe e também pertence ao usuário.
-//   2. Escolhe as despesas em aberto do cartão na ordem cronológica de
-//      vencimento (data ASC, created ASC) até cobrir o valor pago — a mais
-//      antiga primeiro. Paga a despesa inteira (não paga parcial).
+//   2. Se due_date vier no body (YYYY-MM-DD), a fatura é de UM vencimento:
+//      só as despesas em aberto com essa data de vencimento entram na baixa.
+//      Se o valor pago não cobre o total daquele vencimento, NADA é baixado
+//      (despesa inteira, nunca parcial). Sem due_date, vale o comportamento
+//      antigo: despesas em aberto em ordem cronológica até cobrir o valor.
 //   3. Marca essas despesas como status='pago'.
 //   4. Cria UM lançamento type='transferencia' da conta de pagamento para o
 //      cartão, status='em_aberto' (o dinheiro ainda não saiu — a baixa é
 //      manual na tela Lançamentos, pelo badge de status, como já funciona).
+//      Com due_date, a descrição traz o vencimento: "Pagamento de fatura —
+//      {cartão} (venc. dd/mm/aaaa)".
 //
 // REGRA DO JSVM (PocketBase v0.36): todo o código vive DENTRO do callback —
 // nenhuma função/constante top-level é visível dentro dele (Hook scoping
@@ -35,6 +39,8 @@ routerAdd(
     const paymentAccountId = String(body.payment_account_id || '').trim()
     const amount = Number(body.amount)
     const date = String(body.date || '').trim()
+    const dueDateRaw = String(body.due_date || '').trim()
+    const hasDueDate = /^\d{4}-\d{2}-\d{2}$/.test(dueDateRaw)
 
     if (!paymentAccountId) {
       return e.badRequestError('Informe a conta de pagamento.')
@@ -50,6 +56,7 @@ routerAdd(
       let paymentTx = null
       let paidCount = 0
       let remainingOpen = 0
+      let invoiceTotal = 0
 
       $app.runInTransaction((txApp) => {
         // ---- 1. Valida cartão e conta de pagamento ----
@@ -80,38 +87,72 @@ routerAdd(
         }
 
         // ---- 2. Despesas em aberto do cartão, mais antigas primeiro ----
+        // Com due_date, só entram as despesas daquele vencimento.
+        let filter =
+          "user = '" +
+          userId +
+          "' && account = '" +
+          card.id +
+          "' && type = 'despesa' && status = 'em_aberto'"
+        if (hasDueDate) {
+          filter += " && date >= '" + dueDateRaw + " 00:00:00.000Z'"
+          filter += " && date <= '" + dueDateRaw + " 23:59:59.999Z'"
+        }
         const openExpenses = txApp.findRecordsByFilter(
           'transactions',
-          "user = '" +
-            userId +
-            "' && account = '" +
-            card.id +
-            "' && type = 'despesa' && status = 'em_aberto'",
+          filter,
           'date asc, created asc',
           0,
           0,
         )
 
-        // ---- 3. Baixa em ordem cronológica até somar o valor pago ----
-        let remaining = amount
-        for (let i = 0; i < openExpenses.length; i++) {
-          if (remaining <= 0) break
-          const tx = openExpenses[i]
-          const txAmount = tx.getFloat('amount')
-          if (txAmount > remaining) {
-            // Paga a despesa INTEIRA ou não paga: a mais antiga que não cabe
-            // fica em aberto (o usuário pode pagar o restante depois).
-            remainingOpen += txAmount
-            continue
+        if (hasDueDate) {
+          // ---- 3a. Fatura de UM vencimento: baixa só se o valor cobre o
+          // total daquele vencimento. Despesa inteira, nunca parcial.
+          for (let i = 0; i < openExpenses.length; i++) {
+            invoiceTotal += openExpenses[i].getFloat('amount')
           }
-          tx.set('status', 'pago')
-          txApp.save(tx)
-          remaining -= txAmount
-          paidCount++
-        }
-        for (let i = 0; i < openExpenses.length; i++) {
-          if (openExpenses[i].getString('status') === 'em_aberto') {
-            remainingOpen += openExpenses[i].getFloat('amount')
+          if (openExpenses.length === 0) {
+            throw new BadRequestError('Não há despesas em aberto com esse vencimento.')
+          }
+          if (amount + 0.005 < invoiceTotal) {
+            throw new BadRequestError(
+              'O valor informado (' +
+                amount.toFixed(2) +
+                ') não cobre o total deste vencimento (' +
+                invoiceTotal.toFixed(2) +
+                '). Nenhuma despesa foi baixada.',
+            )
+          }
+          for (let i = 0; i < openExpenses.length; i++) {
+            const tx = openExpenses[i]
+            tx.set('status', 'pago')
+            txApp.save(tx)
+            paidCount++
+          }
+        } else {
+          // ---- 3b. Sem vencimento: baixa em ordem cronológica até somar o
+          // valor pago (comportamento antigo).
+          let remaining = amount
+          for (let i = 0; i < openExpenses.length; i++) {
+            if (remaining <= 0) break
+            const tx = openExpenses[i]
+            const txAmount = tx.getFloat('amount')
+            if (txAmount > remaining) {
+              // Paga a despesa INTEIRA ou não paga: a mais antiga que não cabe
+              // fica em aberto (o usuário pode pagar o restante depois).
+              remainingOpen += txAmount
+              continue
+            }
+            tx.set('status', 'pago')
+            txApp.save(tx)
+            remaining -= txAmount
+            paidCount++
+          }
+          for (let i = 0; i < openExpenses.length; i++) {
+            if (openExpenses[i].getString('status') === 'em_aberto') {
+              remainingOpen += openExpenses[i].getFloat('amount')
+            }
           }
         }
 
@@ -126,20 +167,37 @@ routerAdd(
         const txCol = txApp.findCollectionByNameOrId('transactions')
         const record = new Record(txCol)
         record.set('user', userId)
-        record.set('description', 'Pagamento de fatura — ' + card.getString('name'))
+        const dueSuffix = hasDueDate
+          ? ' (venc. ' +
+            dueDateRaw.slice(8, 10) +
+            '/' +
+            dueDateRaw.slice(5, 7) +
+            '/' +
+            dueDateRaw.slice(0, 4) +
+            ')'
+          : ''
+        record.set('description', 'Pagamento de fatura — ' + card.getString('name') + dueSuffix)
         record.set('amount', amount)
         record.set('type', 'transferencia')
         record.set('date', normalizedDate)
         record.set('account', paymentAccountId)
         record.set('destination_account', card.id)
-        record.set(
-          'notes',
+        let notes =
           'Pagamento de fatura do cartão ' +
-            card.getString('name') +
-            ' — ' +
-            paidCount +
-            ' despesa(s) baixada(s)',
-        )
+          card.getString('name') +
+          ' — ' +
+          paidCount +
+          ' despesa(s) baixada(s)'
+        if (hasDueDate) {
+          notes +=
+            ' do vencimento ' +
+            dueDateRaw.slice(8, 10) +
+            '/' +
+            dueDateRaw.slice(5, 7) +
+            '/' +
+            dueDateRaw.slice(0, 4)
+        }
+        record.set('notes', notes)
         record.set('status', 'em_aberto')
         txApp.save(record)
         paymentTx = record
@@ -151,10 +209,16 @@ routerAdd(
         amount: amount,
         paid_expenses: paidCount,
         remaining_open: remainingOpen,
+        invoice_total: invoiceTotal,
+        due_date: hasDueDate ? dueDateRaw : '',
         message:
           'Pagamento registrado: ' +
           paidCount +
-          ' despesa(s) baixada(s). A transferência segue em aberto até você dar baixa na tela Lançamentos.',
+          ' despesa(s) baixada(s)' +
+          (hasDueDate
+            ? ' do vencimento ' + dueDateRaw.slice(8, 10) + '/' + dueDateRaw.slice(5, 7)
+            : '') +
+          '. A transferência segue em aberto até você dar baixa na tela Lançamentos.',
       })
     } catch (error) {
       const isApiError = error && typeof error.message === 'string' && error.status
