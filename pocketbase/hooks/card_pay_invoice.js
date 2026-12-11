@@ -98,13 +98,9 @@ routerAdd(
           filter += " && date >= '" + dueDateRaw + " 00:00:00.000Z'"
           filter += " && date <= '" + dueDateRaw + " 23:59:59.999Z'"
         }
-        const openExpenses = txApp.findRecordsByFilter(
-          'transactions',
-          filter,
-          'date asc, created asc',
-          0,
-          0,
-        )
+        // Sintaxe de sort do PocketBase: campo puro = asc, prefixo '-' = desc.
+        // "date asc" (estilo SQL) retorna "invalid sort field" — v0.0.70.
+        const openExpenses = txApp.findRecordsByFilter('transactions', filter, 'date,created', 0, 0)
 
         if (hasDueDate) {
           // ---- 3a. Fatura de UM vencimento: baixa só se o valor cobre o
@@ -221,11 +217,15 @@ routerAdd(
           '. A transferência segue em aberto até você dar baixa na tela Lançamentos.',
       })
     } catch (error) {
-      const isApiError = error && typeof error.message === 'string' && error.status
-      if (isApiError) {
-        return e.json(error.status || 400, { message: error.message })
+      // O motivo exato vai SEMPRE para o log (aceite: o log registra por que o
+      // pagamento não foi registrado) e, quando é erro de API, também para a
+      // resposta que o modal exibe.
+      const status = error && error.status ? Number(error.status) : 0
+      const message = error && typeof error.message === 'string' ? error.message : String(error)
+      console.log('[cards:pay-invoice] Falha (status ' + status + '): ' + message)
+      if (status >= 400 && status < 500) {
+        return e.json(status || 400, { message })
       }
-      console.log('[cards:pay-invoice] Erro: ' + (error && error.message))
       return e.json(500, { message: 'Não foi possível registrar o pagamento da fatura.' })
     }
   },
