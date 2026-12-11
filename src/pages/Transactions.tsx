@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 
 import { BatchActionBar, type BatchAction } from '@/components/finance/BatchActionBar'
+import { BatchEditModal } from '@/components/finance/BatchEditModal'
 import { PdfImportModal } from '@/components/finance/PdfImportModal'
 import { TransactionModal } from '@/components/finance/TransactionModal'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -60,7 +61,9 @@ import {
   listTransactions,
   transactionAttachmentUrl,
   updateTransactionStatus,
+  type BatchEditPatch,
 } from '@/services/transactions'
+import { batchDeleteTransactions, batchUpdateTransactions } from '@/services/batchTransactions'
 import type { TransactionStatus } from '@/lib/transactionTypes'
 import { isSessionExpiredError } from '@/lib/pocketbase/sessionExpiry'
 import { SessionExpiryPanel } from '@/components/finance/SessionExpiryPanel'
@@ -98,6 +101,10 @@ export default function TransactionsPage() {
   const [batchBusy, setBatchBusy] = useState<BatchAction | null>(null)
   /** 401 durante o lote → painel "Sessão expirada" padrão do app. */
   const [batchAuthError, setBatchAuthError] = useState(false)
+  /** Modal de edição em bloco dos selecionados. */
+  const [batchEditOpen, setBatchEditOpen] = useState(false)
+  /** Confirmação de exclusão em bloco (mostra a contagem da seleção). */
+  const [batchDeleteOpen, setBatchDeleteOpen] = useState(false)
   /** Ação de lote pendente quando a sessão caiu (a seleção fica guardada). */
   const [pendingBatchRetry, setPendingBatchRetry] = useState<BatchAction | null>(null)
   /** Guarda a seleção para reaplicar depois do login (evita perder o trabalho). */
@@ -431,6 +438,83 @@ export default function TransactionsPage() {
       setBatchBusy(null)
     }
   }
+
+  /** Executa o patch de edição em bloco (sequencial, anti-429). */
+  async function runBatchEdit(patch: BatchEditPatch) {
+    if (batchIds.length === 0 || batchBusy) return
+    const ids = batchIds
+    setBatchBusy('editar')
+    setBatchEditOpen(false)
+    try {
+      const typesById = new Map(transactions.map((t) => [t.id, t.type]))
+      const updated = await batchUpdateTransactions(ids, patch, typesById)
+      await reload()
+      const parts: string[] = []
+      if (patch.account) parts.push('conta')
+      if (patch.category) parts.push('categoria')
+      if (patch.status) parts.push('status')
+      toast({
+        title: `${updated} lançamento(s) atualizado(s)`,
+        description: `Alteração aplicada: ${parts.join(', ')}. Os cards do Início e o saldo já refletem a mudança.`,
+      })
+      clearSelection()
+    } catch (error) {
+      if (isSessionExpiredError(error)) {
+        selectionBeforeLoginRef.current = selectedIds
+        setPendingBatchRetry('editar')
+        setBatchAuthError(true)
+      } else {
+        toast({
+          variant: 'destructive',
+          title: 'Não foi possível atualizar todos os lançamentos',
+          description: 'Alguns podem ter sido alterados — verifique a lista e tente novamente.',
+        })
+        await reload()
+      }
+    } finally {
+      setBatchBusy(null)
+    }
+  }
+
+  /** Exclusão em bloco (sequencial, anti-429): apaga toda a seleção. */
+  async function runBatchDelete() {
+    if (batchIds.length === 0 || batchBusy) return
+    const ids = batchIds
+    setBatchBusy('excluir')
+    setBatchDeleteOpen(false)
+    try {
+      const deleted = await batchDeleteTransactions(ids)
+      await reload()
+      toast({
+        title: `${deleted} lançamento(s) excluído(s)`,
+        description: 'Os saldos das contas foram recalculados.',
+      })
+      clearSelection()
+    } catch (error) {
+      if (isSessionExpiredError(error)) {
+        selectionBeforeLoginRef.current = selectedIds
+        setPendingBatchRetry('excluir')
+        setBatchAuthError(true)
+      } else {
+        toast({
+          variant: 'destructive',
+          title: 'Não foi possível excluir todos os lançamentos',
+          description: 'Alguns podem ter ficado — verifique a lista e tente novamente.',
+        })
+        await reload()
+      }
+    } finally {
+      setBatchBusy(null)
+    }
+  }
+
+  /** Lançamentos do lote com descrição do grupo (aviso de parcelas na confirmação). */
+  const batchHasInstallmentGroup = useMemo(
+    () =>
+      Boolean(selectedGroupToken) ||
+      batchIds.some((id) => transactions.find((t) => t.id === id)?.description?.includes('#P')),
+    [batchIds, selectedGroupToken, transactions],
+  )
 
   /** Exclusão em bloco: todos os lançamentos do grupo de parcelas. */
   async function confirmGroupDelete() {
@@ -856,6 +940,8 @@ export default function TransactionsPage() {
           hasUnselected={selectableIds.length > batchIds.length}
           onSettle={() => void runBatch('quitar')}
           onReopen={() => void runBatch('reabrir')}
+          onEdit={() => setBatchEditOpen(true)}
+          onDelete={() => setBatchDeleteOpen(true)}
           onSelectAll={selectAllVisible}
           onClear={clearSelection}
         />
@@ -992,6 +1078,39 @@ export default function TransactionsPage() {
           if (!open) setPreviewing(null)
         }}
       />
+      {/* Edição em bloco: só os campos marcados são aplicados à seleção. */}
+      <BatchEditModal
+        open={batchEditOpen}
+        onOpenChange={setBatchEditOpen}
+        selected={batchIds.map((id) => transactions.find((t) => t.id === id)!).filter(Boolean)}
+        onSaved={(patch) => void runBatchEdit(patch)}
+      />
+
+      {/* Exclusão em bloco: confirma com a contagem e avisa sobre parcelas. */}
+      <AlertDialog open={batchDeleteOpen} onOpenChange={setBatchDeleteOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Excluir {batchIds.length} lançamento(s)?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {batchIds.length} lançamento(s) serão excluídos permanentemente e o saldo das contas
+              será recalculado.
+              {batchHasInstallmentGroup
+                ? ' A seleção inclui grupos de parcelas — TODAS as parcelas do grupo (passadas e futuras) serão excluídas.'
+                : ' Esta ação não pode ser desfeita.'}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-fin-danger hover:bg-red-600"
+              onClick={() => void runBatchDelete()}
+            >
+              Excluir {batchIds.length}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <AlertDialog
         open={batchAuthError}
         onOpenChange={(open) => {
@@ -1003,7 +1122,13 @@ export default function TransactionsPage() {
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Atualizar lançamentos em lote</AlertDialogTitle>
+            <AlertDialogTitle>
+              {pendingBatchRetry === 'excluir'
+                ? 'Excluir lançamentos em lote'
+                : pendingBatchRetry === 'editar'
+                  ? 'Editar lançamentos em lote'
+                  : 'Atualizar lançamentos em lote'}
+            </AlertDialogTitle>
           </AlertDialogHeader>
           <SessionExpiryPanel
             onClose={() => {

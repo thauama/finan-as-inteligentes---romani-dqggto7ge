@@ -1,7 +1,7 @@
-import { CheckCheck, Loader2, X } from 'lucide-react'
+import { CheckCheck, Loader2, Pencil, Trash2, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
-export type BatchAction = 'quitar' | 'reabrir'
+export type BatchAction = 'quitar' | 'reabrir' | 'editar' | 'excluir'
 
 interface BatchActionBarProps {
   /** Quantidade de lançamentos selecionados (grupos contam cada membro). */
@@ -12,10 +12,21 @@ interface BatchActionBarProps {
   settleLabel: string
   onSettle: () => void
   onReopen: () => void
+  /** Abre o modal de edição em bloco. */
+  onEdit: () => void
+  /** Abre a confirmação de exclusão em bloco. */
+  onDelete: () => void
   onSelectAll: () => void
   onClear: () => void
   /** Indica que nem tudo da lista filtrada está selecionado — habilita "Selecionar tudo". */
   hasUnselected: boolean
+}
+
+const BUSY_LABEL: Record<BatchAction, string> = {
+  quitar: 'Marcando como quitado...',
+  reabrir: 'Reabrindo lançamentos...',
+  editar: 'Aplicando alterações...',
+  excluir: 'Excluindo lançamentos...',
 }
 
 /**
@@ -29,6 +40,8 @@ export function BatchActionBar({
   settleLabel,
   onSettle,
   onReopen,
+  onEdit,
+  onDelete,
   onSelectAll,
   onClear,
   hasUnselected,
@@ -45,7 +58,7 @@ export function BatchActionBar({
       {busy ? (
         <p className="flex items-center gap-2 text-sm font-semibold text-fin-text">
           <Loader2 className="h-4 w-4 animate-spin text-fin-primary" aria-hidden="true" />
-          {action === 'reabrir' ? 'Reabrindo lançamentos...' : 'Marcando como quitado...'}
+          {action ? BUSY_LABEL[action] : 'Processando...'}
         </p>
       ) : (
         <p className="text-sm font-semibold text-fin-text" role="status">
@@ -69,6 +82,24 @@ export function BatchActionBar({
           onClick={onReopen}
         >
           Em aberto
+        </button>
+        <button
+          type="button"
+          className="btn-secondary !min-h-[36px] !px-3 !py-1.5 !text-xs"
+          disabled={busy}
+          onClick={onEdit}
+        >
+          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+          Editar
+        </button>
+        <button
+          type="button"
+          className="btn-secondary !min-h-[36px] !px-3 !py-1.5 !text-xs text-fin-danger"
+          disabled={busy}
+          onClick={onDelete}
+        >
+          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+          Excluir
         </button>
         <button
           type="button"

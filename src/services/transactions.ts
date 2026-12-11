@@ -47,6 +47,13 @@ export function updateTransaction(id: string, input: RegularTransactionInput) {
     .update(id, toPayload(input), { expand: 'category,account' })
 }
 
+/** Campos de um patch de edição em bloco (só o que o usuário escolher vai). */
+export interface BatchEditPatch {
+  account?: string
+  category?: string
+  status?: 'em_aberto' | 'pago' // 'pago' → 'recebido' nas receitas
+}
+
 /**
  * Alterna apenas o status de quitação (badge Pago/Recebido vs Em aberto) —
  * update parcial via SDK, sem reenviar o restante do registro.
