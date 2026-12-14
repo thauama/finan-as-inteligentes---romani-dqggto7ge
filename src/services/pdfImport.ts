@@ -53,6 +53,11 @@ export type PdfImportErrorKind =
 export class PdfImportError extends Error {
   kind: PdfImportErrorKind
   status: number
+  /** Criados antes da falha (envio em lotes) — para reenviar só o restante. */
+  createdSoFar?: number
+  futureCreatedSoFar?: number
+  /** Itens que ainda faltam enviar quando um lote falhou. */
+  pendingItems?: PdfImportDraftItem[]
 
   constructor(message: string, kind: PdfImportErrorKind, status: number) {
     super(message)
@@ -158,45 +163,77 @@ function toFormBody(file: File): FormData {
   return form
 }
 
+/** Tamanho do lote de envio: o backend aceita até 2000, mas lotes menores
+ * evitam payload pesado e permitem relatar o progresso parcial. */
+export const CONFIRM_BATCH_SIZE = 100
+
+function itemToPayload(item: PdfImportDraftItem) {
+  return {
+    date: item.date,
+    description: item.description,
+    amount: item.amount,
+    type: item.type,
+    category_id: item.type === 'transferencia' ? '' : item.category_id,
+    source_account_id: item.type === 'transferencia' ? item.source_account_id || '' : '',
+    destination_account_id: item.type === 'transferencia' ? item.destination_account_id || '' : '',
+    installment_current: item.installment_current || 0,
+    installment_total: item.installment_total || 0,
+  }
+}
+
 /**
  * Confirma o rascunho: cria os lançamentos (receita/despesa) na conta escolhida.
+ * O envio é em lotes sequenciais (CONFIRM_BATCH_SIZE itens): uma fatura grande
+ * (200+ linhas) não estoura o limite do backend nem o payload, e o progresso é
+ * relatado via `onProgress`. Falha em um lote interrompe o envio — o chamador
+ * recebe `created`/`future_created` parciais na própria exceção (PdfImportError)
+ * para poder reenviar só o restante.
  */
 export async function confirmPdfImport(
   accountId: string,
   items: PdfImportDraftItem[],
+  onProgress?: (done: number, total: number) => void,
 ): Promise<PdfImportResult> {
+  const batches: PdfImportDraftItem[][] = []
+  for (let i = 0; i < items.length; i += CONFIRM_BATCH_SIZE) {
+    batches.push(items.slice(i, i + CONFIRM_BATCH_SIZE))
+  }
+
+  let created = 0
+  let futureCreated = 0
+  let done = 0
+
   // IMPORTANTE: o corpo vai em `body` — o SDK trata qualquer opção desconhecida
   // (ex.: `content`) como query parameter e o hook receberia o corpo vazio.
-  try {
-    const result = await pb.send<{ created: number; future_created?: number }>(
-      '/backend/v1/import/pdf/confirm',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: {
-          account_id: accountId,
-          items: items.map((item) => ({
-            date: item.date,
-            description: item.description,
-            amount: item.amount,
-            type: item.type,
-            category_id: item.type === 'transferencia' ? '' : item.category_id,
-            source_account_id: item.type === 'transferencia' ? item.source_account_id || '' : '',
-            destination_account_id:
-              item.type === 'transferencia' ? item.destination_account_id || '' : '',
-            installment_current: item.installment_current || 0,
-            installment_total: item.installment_total || 0,
-          })),
+  for (let b = 0; b < batches.length; b++) {
+    try {
+      const result = await pb.send<{ created: number; future_created?: number }>(
+        '/backend/v1/import/pdf/confirm',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: {
+            account_id: accountId,
+            items: batches[b].map(itemToPayload),
+          },
         },
-      },
-    )
-    return {
-      created: result?.created ?? items.length,
-      future_created: result?.future_created ?? 0,
+      )
+      created += result?.created ?? batches[b].length
+      futureCreated += result?.future_created ?? 0
+      done += batches[b].length
+      onProgress?.(done, items.length)
+    } catch (err) {
+      const error = toPdfImportError(err)
+      // Preserva o que já foi criado antes da falha — o chamador decide reenviar
+      // apenas o restante (itens.slice(done)).
+      error.createdSoFar = created
+      error.futureCreatedSoFar = futureCreated
+      error.pendingItems = items.slice(done)
+      throw error
     }
-  } catch (err) {
-    throw toPdfImportError(err)
   }
+
+  return { created, future_created: futureCreated }
 }
 
 export type { TransactionInput, TransactionType }

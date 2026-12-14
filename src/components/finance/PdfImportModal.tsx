@@ -1,4 +1,4 @@
-import { useRef, useState, type DragEvent } from 'react'
+import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   AlertTriangle,
@@ -54,6 +54,9 @@ interface PdfImportModalProps {
   defaultAccountId?: string
 }
 
+/** sessionStorage: envio parcial interrompido por sessão expirada (restaura ao voltar do login). */
+const PENDING_KEY = 'pdf-import-pending-confirm'
+
 interface DraftRow extends PdfImportDraftItem {
   discarded: boolean
   /** Selo visível de possível duplicado (fica true mesmo se o usuário marcar de novo). */
@@ -84,10 +87,46 @@ export function PdfImportModal({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [authError, setAuthError] = useState(false)
+  /** Progresso do envio em lotes: itens já confirmados de um total. */
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
+  /** Envio parcial: itens que ainda faltam (falha no meio dos lotes). */
+  const [pendingItems, setPendingItems] = useState<PdfImportDraftItem[] | null>(null)
+  const [createdSoFar, setCreatedSoFar] = useState(0)
+  const [futureCreatedSoFar, setFutureCreatedSoFar] = useState(0)
   const [kind, setKind] = useState<'pdf' | 'sheet'>('pdf')
   const [sheetInfo, setSheetInfo] = useState<{ read: number; ignored: number } | null>(null)
 
   const fileRef = useRef<HTMLInputElement>(null)
+
+  // Restaura um envio parcial interrompido por sessão expirada (voltando do
+  // login): reabre a revisão com o restante e o que já foi criado.
+  useEffect(() => {
+    if (!open) return
+    try {
+      const raw = sessionStorage.getItem(PENDING_KEY)
+      if (!raw) return
+      const saved = JSON.parse(raw) as {
+        accountId?: string
+        items?: PdfImportDraftItem[]
+        createdSoFar?: number
+        futureCreatedSoFar?: number
+      }
+      if (!saved.items || saved.items.length === 0) {
+        sessionStorage.removeItem(PENDING_KEY)
+        return
+      }
+      setPendingItems(saved.items)
+      setCreatedSoFar(saved.createdSoFar || 0)
+      setFutureCreatedSoFar(saved.futureCreatedSoFar || 0)
+      if (saved.accountId) setAccountId(saved.accountId)
+      setAuthError(true)
+      setError(
+        `Envio interrompido por sessão expirada: ${saved.createdSoFar || 0} lançamento(s) criado(s), ${saved.items.length} restante(s). Faça login e clique em "Continuar importação".`,
+      )
+    } catch (_) {
+      sessionStorage.removeItem(PENDING_KEY)
+    }
+  }, [open])
 
   function reset() {
     setRows(null)
@@ -99,6 +138,17 @@ export function PdfImportModal({
     setSaving(false)
     setKind('pdf')
     setSheetInfo(null)
+    setProgress(null)
+    setPendingItems(null)
+    setCreatedSoFar(0)
+    setFutureCreatedSoFar(0)
+  }
+
+  /** Falha parcial no meio dos lotes: guarda o que ainda falta enviar. */
+  function handlePartialFailure(err: PdfImportError, fullItems: PdfImportDraftItem[]) {
+    setCreatedSoFar(err.createdSoFar ?? 0)
+    setFutureCreatedSoFar(err.futureCreatedSoFar ?? 0)
+    setPendingItems(err.pendingItems ?? fullItems)
   }
 
   function handleOpenChange(next: boolean) {
@@ -106,10 +156,24 @@ export function PdfImportModal({
     onOpenChange(next)
   }
 
-  /** Erros de sessão expirada: mensagem clara + caminho controlado para o login. */
-  function handleAuthError(message: string) {
-    setRows(null)
-    setFileName('')
+  /**
+   * Erros de sessão expirada: painel "Sessão expirada" + caminho para o login.
+   * A prévia é PRESERVADA: o que ainda falta enviar vai para o sessionStorage —
+   * ao voltar do login (o componente desmonta em /login), o efeito abaixo
+   * restaura a revisão e o restante do envio.
+   */
+  function handleAuthError(message: string, remaining?: PdfImportDraftItem[]) {
+    if (remaining) {
+      setPendingItems(remaining)
+      try {
+        sessionStorage.setItem(
+          PENDING_KEY,
+          JSON.stringify({ accountId, items: remaining, createdSoFar, futureCreatedSoFar }),
+        )
+      } catch (_) {
+        /* armazenamento cheio/indisponível: segue só em memória */
+      }
+    }
     setError(message)
     setAuthError(true)
   }
@@ -343,69 +407,86 @@ export function PdfImportModal({
       setError('Selecione a conta ou cartão em que os lançamentos serão registrados.')
       return
     }
-    if (activeRows.length === 0) {
-      setError('Mantenha pelo menos um lançamento na revisão para confirmar.')
-      return
-    }
-    const invalid = activeRows.find(
-      (row) => !row.description.trim() || !row.amount || row.amount <= 0 || !row.date,
-    )
-    if (invalid) {
-      setError('Revise os lançamentos: há linhas sem descrição, valor ou data válidos.')
-      return
-    }
-    if (!accountId) {
-      setError('Selecione a conta ou cartão do documento.')
-      return
-    }
-    if (pendingTransfers > 0) {
-      setError(
-        'Há transferência(s) sem conta de origem e destino distintas — complete nas linhas destacadas.',
+    // Retomada após sessão expirada: valida os itens pendentes salvos, não a
+    // prévia (que pode não estar mais em memória após a ida ao login).
+    const resuming = !!pendingItems
+    if (!resuming) {
+      if (activeRows.length === 0) {
+        setError('Mantenha pelo menos um lançamento na revisão para confirmar.')
+        return
+      }
+      const invalid = activeRows.find(
+        (row) => !row.description.trim() || !row.amount || row.amount <= 0 || !row.date,
       )
-      return
+      if (invalid) {
+        setError('Revise os lançamentos: há linhas sem descrição, valor ou data válidos.')
+        return
+      }
+      if (pendingTransfers > 0) {
+        setError(
+          'Há transferência(s) sem conta de origem e destino distintas — complete nas linhas destacadas.',
+        )
+        return
+      }
     }
     setSaving(true)
     setError('')
+    const payload = (): PdfImportDraftItem[] =>
+      activeRows.map((row) => {
+        const transfer =
+          row.type === 'transferencia' ? rowTransferAccounts(row) : { source: '', destination: '' }
+        return {
+          date: row.date,
+          description: row.description,
+          amount: row.amount,
+          type: row.type,
+          category_id: row.category_id,
+          installment_current: row.installments ? row.installment_current || 0 : 0,
+          installment_total: row.installments ? row.installment_total || 0 : 0,
+          source_account_id: transfer.source,
+          destination_account_id: transfer.destination,
+        }
+      })
+    // Envio em lotes: retoma do ponto onde parou quando um envio anterior
+    // falhou no meio (pendingItems), somando ao que já foi criado antes.
+    const items = pendingItems ?? payload()
+    const alreadyCreated = pendingItems ? createdSoFar : 0
+    const alreadyFuture = pendingItems ? futureCreatedSoFar : 0
     try {
-      const result = await confirmPdfImport(
-        accountId,
-        activeRows.map((row) => {
-          const transfer =
-            row.type === 'transferencia'
-              ? rowTransferAccounts(row)
-              : { source: '', destination: '' }
-          return {
-            date: row.date,
-            description: row.description,
-            amount: row.amount,
-            type: row.type,
-            category_id: row.category_id,
-            installment_current: row.installments ? row.installment_current || 0 : 0,
-            installment_total: row.installments ? row.installment_total || 0 : 0,
-            source_account_id: transfer.source,
-            destination_account_id: transfer.destination,
-          }
-        }),
+      const result = await confirmPdfImport(accountId, items, (done, total) =>
+        setProgress({ done, total }),
       )
+      sessionStorage.removeItem(PENDING_KEY)
       await refreshAll()
       onImported?.(result.created)
       toast({
         title: 'Importação concluída',
         description:
-          (result.future_created || 0) > 0
-            ? `${result.created} lançamento(s) criado(s) e ${result.future_created} parcela(s) futura(s) agendada(s).`
-            : `${result.created} lançamento(s) criado(s).`,
+          alreadyFuture + (result.future_created || 0) > 0
+            ? `${alreadyCreated + result.created} lançamento(s) criado(s) e ${
+                alreadyFuture + (result.future_created || 0)
+              } parcela(s) futura(s) agendada(s).`
+            : `${alreadyCreated + result.created} lançamento(s) criado(s).`,
       })
       handleOpenChange(false)
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Falha ao criar os lançamentos.'
       if (err instanceof PdfImportError && err.isAuthError) {
-        handleAuthError(message)
+        // Sessão expirada no meio do envio: guarda o que falta para o usuário
+        // repetir o envio depois de logar — a prévia NÃO é descartada.
+        handleAuthError(message, items)
+      } else if (err instanceof PdfImportError && err.pendingItems) {
+        handlePartialFailure(err, items)
+        setError(
+          `${message} ${err.createdSoFar ?? 0} lançamento(s) já foram criados antes da falha; ` +
+            'revise a conexão e clique em "Confirmar" para enviar apenas o restante.',
+        )
       } else {
         setError(message)
       }
     } finally {
       setSaving(false)
+      setProgress(null)
     }
   }
 
@@ -429,8 +510,11 @@ export function PdfImportModal({
             <div className="space-y-1">
               <p className="text-sm font-semibold text-fin-text">Sessão expirada</p>
               <p className="max-w-sm text-xs leading-relaxed text-fin-muted">
-                Faça login novamente para continuar a importação. Seu PDF pode ser reenviado em
-                seguida — nada foi alterado nas suas finanças.
+                {pendingItems
+                  ? `Faça login novamente para continuar a importação. ${
+                      createdSoFar ? `${createdSoFar} lançamento(s) já foram criados; ` : ''
+                    }a revisão está preservada — após logar, clique em "Continuar importação" para enviar o que falta.`
+                  : 'Faça login novamente para continuar a importação. Reenvie o arquivo em seguida — nada foi alterado nas suas finanças.'}
               </p>
             </div>
             <div className="flex gap-3">
@@ -447,13 +531,29 @@ export function PdfImportModal({
                 className="btn-primary"
                 onClick={() => {
                   const wasOpen = open
-                  handleOpenChange(false)
+                  // A prévia e o restante do envio ficam preservados: ao voltar
+                  // do login, "Continuar importação" reabre e envia o que falta.
                   if (wasOpen) navigate('/login')
                 }}
               >
                 <LogIn className="h-4 w-4" />
                 Ir para o login
               </button>
+              {pendingItems && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={saving}
+                  onClick={() => {
+                    // Sessão renovada (ou renovável): envia o restante preservado.
+                    setAuthError(false)
+                    void submit()
+                  }}
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  Continuar importação
+                </button>
+              )}
             </div>
           </div>
         ) : (
@@ -893,7 +993,7 @@ export function PdfImportModal({
                     {saving ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        Criando...
+                        {progress ? `Criando ${progress.done}/${progress.total}...` : 'Criando...'}
                       </>
                     ) : (
                       <>

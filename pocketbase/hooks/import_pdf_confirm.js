@@ -33,8 +33,10 @@ routerAdd(
     if (incoming.length === 0) {
       return e.badRequestError('Nenhum lançamento para importar.')
     }
-    if (incoming.length > 200) {
-      return e.badRequestError('No máximo 200 lançamentos por importação.')
+    if (incoming.length > 2000) {
+      return e.badRequestError(
+        'No máximo 2000 lançamentos por importação. Divida o arquivo se tiver mais.',
+      )
     }
 
     // Conta precisa pertencer ao usuário.
