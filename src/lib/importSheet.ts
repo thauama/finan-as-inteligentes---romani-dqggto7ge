@@ -4,10 +4,16 @@
  * editável usada pela importação de PDF (PdfImportModal).
  *
  * Tolerante com cabeçalhos pt/en e formatos pt-BR:
- * - data: dd/mm/aaaa, dd-mm-aaaa, aaaa-mm-dd, dd/mm/aa e serial do Excel
+ * - data: dd/mm/aaaa, dd-mm-aaaa, aaaa-mm-dd, dd/mm/aa, serial do Excel e
+ *   objeto Date da lib xlsx (cellDates) — sempre convertido para UTC, para a
+ *   data não voltar um dia a menos no fuso brasileiro
  * - valor: "R$ 1.234,56", "1.234,56-", "(1.234,56)", "1234.56", US$ 1,234.56
  * - tipo: coluna única ("crédito"/"débito", "receita"/"despesa", +/-) OU
  *   colunas separadas de crédito e débito (cada uma vira receita/despesa)
+ * - fatura de cartão: quando a coluna de data é um vencimento ("Dat
+ *   Vencimento", "Data de vencimento"...), o sinal do valor é invertido na
+ *   classificação — positivo = despesa (compra na fatura), negativo = receita
+ *   (crédito/estorno). Linha de rodapé "TOTAL" é ignorada.
  */
 import * as XLSX from 'xlsx'
 import type { PdfImportDraftItem } from '@/services/pdfImport'
@@ -34,7 +40,18 @@ const HEADER_ALIASES: Record<
   'date' | 'description' | 'amount' | 'credit' | 'debit' | 'type',
   string[]
 > = {
-  date: ['data', 'date', 'dia', 'data lancamento', 'data lançamento'],
+  // Fatura de cartão: "Dat Vencimento", "Data Vencimento" e "Vencimento" são
+  // colunas de data (o matching é sem acento e case-insensitive — normalizeHeader).
+  date: [
+    'dat vencimento',
+    'data vencimento',
+    'vencimento',
+    'data',
+    'date',
+    'dia',
+    'data lancamento',
+    'data lançamento',
+  ],
   description: [
     'descrição',
     'descricao',
@@ -131,7 +148,13 @@ function excelSerialToYmd(serial: number): string {
 
 function parseDateCell(value: unknown): string {
   if (value instanceof Date && !isNaN(value.getTime())) {
-    return ymd(value.getFullYear(), value.getMonth() + 1, value.getDate())
+    // Célula só-de-data do xlsx (cellDates) chega como meia-noite UTC: usar as
+    // partes UTC, senão no fuso brasileiro (UTC-3) a data volta um dia a menos.
+    const midnightUtc =
+      value.getUTCHours() === 0 && value.getUTCMinutes() === 0 && value.getUTCSeconds() === 0
+    return midnightUtc
+      ? ymd(value.getUTCFullYear(), value.getUTCMonth() + 1, value.getUTCDate())
+      : ymd(value.getFullYear(), value.getMonth() + 1, value.getDate())
   }
   if (typeof value === 'number' && isFinite(value) && value > 20000 && value < 80000) {
     return excelSerialToYmd(value)
@@ -192,6 +215,20 @@ function normalizeTypeCell(value: unknown): 'receita' | 'despesa' | '' {
   if (!v) return ''
   if (INCOME_HINTS.some((hint) => v.includes(hint))) return 'receita'
   if (EXPENSE_HINTS.some((hint) => v.includes(hint))) return 'despesa'
+  return ''
+}
+
+/**
+ * Inferência de tipo pela DESCRIÇÃO (coluna livre, pode ser longa): só conta
+ * quando a palavra é um token inteiro — "Shein" não pode virar receita por
+ * conter "in". Usado só no fluxo extrato (coluna de data comum).
+ */
+function inferTypeFromText(text: string): 'receita' | 'despesa' | '' {
+  const v = normalizeHeader(text)
+  if (!v) return ''
+  const wordRe = (word: string) => new RegExp(`(?:^|[^a-z0-9])${word}(?:[^a-z0-9]|$)`)
+  if (INCOME_HINTS.some((hint) => wordRe(hint).test(v))) return 'receita'
+  if (EXPENSE_HINTS.some((hint) => wordRe(hint).test(v))) return 'despesa'
   return ''
 }
 
@@ -310,6 +347,8 @@ function processRow(
   cols: Partial<Record<keyof typeof HEADER_ALIASES, number>>,
   categories: Array<{ id: string; name: string; type: string; parent?: string }>,
   hasHeader: boolean,
+  /** Coluna de data é vencimento de fatura de cartão: sinal invertido na classificação. */
+  dueDateMode: boolean,
 ): PdfImportDraftItem | null {
   const dateCell = cols.date !== undefined ? cells[cols.date] : undefined
   const descriptionCell = cols.description !== undefined ? cells[cols.description] : undefined
@@ -323,6 +362,8 @@ function processRow(
     // Alguns extratos colocam tudo numa única coluna de texto.
     description = dateCell.trim()
   }
+  // Rodapé de total da fatura ("TOTAL", sem data): nunca vira lançamento.
+  if (!date && normalizeHeader(description) === 'total') return null
 
   // Caso 1: colunas separadas de crédito/débito.
   if (creditCell !== undefined || debitCell !== undefined) {
@@ -352,9 +393,20 @@ function processRow(
   let explicitType = cols.type !== undefined ? normalizeTypeCell(cells[cols.type]) : ''
   const amount = parseAmountCell(amountCell)
   if (amount === null) return null
+  if (dueDateMode) {
+    // Fatura de cartão: positivo = compra (despesa), negativo = crédito/estorno
+    // (receita). A descrição livre não participa (evita falsos positivos).
+    return buildDraftItem({
+      date,
+      description,
+      signed: amount,
+      explicitType: amount < 0 ? 'receita' : 'despesa',
+      categories,
+    })
+  }
   // Se a descrição OU o valor carregam a palavra (ex.: "Pagamento -5.480,76"),
   // tenta inferir da descrição; senão, sinal do valor.
-  const fromDescription = normalizeTypeCell(description)
+  const fromDescription = inferTypeFromText(description)
   explicitType = fromDescription || explicitType
   return buildDraftItem({ date, description, signed: amount, explicitType, categories })
 }
@@ -415,6 +467,12 @@ export async function importSheetFile(
   let cols = findColumns(grid[0] || [])
   let hasHeader = Object.keys(cols).length > 0
   let dataRows: SheetRow[] = grid.map((cells, index) => ({ cells, index })).slice(1)
+  // Fatura de cartão: a coluna de data é vencimento ("Dat Vencimento",
+  // "Data de vencimento"...) — positivo = compra, negativo = estorno.
+  const dueDateMode =
+    hasHeader &&
+    cols.date !== undefined &&
+    normalizeHeader((grid[0] || [])[cols.date]).includes('vencimento')
   if (!hasHeader) {
     // Sem cabeçalho: heurística de posição (data, descrição, valor...).
     cols = inferColumnsByPosition(grid)
@@ -424,6 +482,22 @@ export async function importSheetFile(
         'Não encontramos as colunas de data e valor. Renomeie os cabeçalhos para "Data", "Descrição" e "Valor" (ou "Credit"/"Debit") e tente novamente.',
       )
     }
+  }
+
+  if (hasHeader && cols.date === undefined) {
+    throw new SheetImportError(
+      'Não encontramos a coluna de data. Renomeie os cabeçalhos para "Data" (ou "Dat Vencimento"/"Vencimento") e tente novamente.',
+    )
+  }
+  if (
+    hasHeader &&
+    cols.amount === undefined &&
+    cols.credit === undefined &&
+    cols.debit === undefined
+  ) {
+    throw new SheetImportError(
+      'Não encontramos a coluna de valor. Renomeie os cabeçalhos para "Valor" (ou "Valor (R$)") e tente novamente.',
+    )
   }
 
   const draft: PdfImportDraftItem[] = []
@@ -436,7 +510,7 @@ export async function importSheetFile(
     rowsRead++
     // Com cabeçalho reconhecido, pula a própria linha de cabeçalho.
     if (hasHeader && row.index === 0) continue
-    const item = processRow(cells, cols, categories, hasHeader)
+    const item = processRow(cells, cols, categories, hasHeader, dueDateMode)
     if (!item) {
       rowsIgnored++
       continue
