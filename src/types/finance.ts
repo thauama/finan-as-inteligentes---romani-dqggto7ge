@@ -11,6 +11,8 @@ export interface Account extends RecordModel {
   type: AccountType
   initial_balance: number
   color: string
+  /** Quando false, a conta fica FORA do "saldo final do mês" (aba Início). Default do app: true. */
+  include_in_monthly_balance?: boolean
   user: string
 }
 
@@ -193,6 +195,7 @@ export interface AccountInput {
   type: AccountType
   initial_balance: number
   color: string
+  include_in_monthly_balance?: boolean
 }
 
 export interface UserProfile extends RecordModel {

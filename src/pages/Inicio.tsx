@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { CheckCircle2, Clock, Info, Scale } from 'lucide-react'
 
 import { useRealtime } from '@/hooks/use-realtime'
+import { useFinance } from '@/contexts/FinanceContext'
 import { MonthYearNav } from '@/components/finance/MonthYearNav'
 import { brl, currentMonth, monthBounds, monthTitle, shiftMonth } from '@/lib/format'
 import { isTransactionSettled } from '@/lib/transactionTypes'
@@ -21,8 +22,13 @@ import type { Transaction } from '@/types/finance'
  *                           (receitas − despesas quitadas com data anterior ao mês exibido).
  * - Os totais (previsto/real) continuam somando a sobra do mês anterior.
  * - Transferências ficam fora de todos os totais.
+ * - CONTAS FORA DO SALDO FINAL DO MÊS: contas com include_in_monthly_balance
+ *   = false (escolha na tela de Contas) NÃO entram no saldo final do mês
+ *   (blocos Previsto/Realizado). Os quatro cards do topo continuam mostrando
+ *   TODAS as contas.
  */
 export default function InicioPage() {
+  const { accounts } = useFinance()
   const [transactions, setTransactions] = useState<Transaction[]>([])
   const [loading, setLoading] = useState(true)
   const [month, setMonth] = useState<string>(() => currentMonth())
@@ -43,6 +49,22 @@ export default function InicioPage() {
   })
 
   const { start, next } = monthBounds(month)
+
+  // Contas marcadas para NÃO entrar no saldo final do mês (tela de Contas).
+  const excludedAccounts = useMemo(
+    () => accounts.filter((account) => account.include_in_monthly_balance === false),
+    [accounts],
+  )
+  const excludedIds = useMemo(
+    () => new Set(excludedAccounts.map((account) => account.id)),
+    [excludedAccounts],
+  )
+  const isAccountExcluded = useCallback(
+    (t: Transaction) =>
+      excludedIds.has(t.account) ||
+      (t.destination_account != null && excludedIds.has(t.destination_account)),
+    [excludedIds],
+  )
 
   const summary = useMemo(() => {
     const inMonth = transactions.filter((t) => t.date >= start && t.date < next)
@@ -67,12 +89,34 @@ export default function InicioPage() {
       .filter((t) => t.type === 'despesa')
       .reduce((sum, t) => sum + t.amount, 0)
 
-    // Sobra acumulada até o fim do mês anterior (realizado histórico, só quitados).
-    const sobraAnterior = transactions
+    // SALDO FINAL DO MÊS: apenas as contas contabilizadas (sem as excluídas).
+    const counted = transactions.filter((t) => !isAccountExcluded(t))
+    const countedInMonth = counted.filter((t) => t.date >= start && t.date < next)
+    const countedSettled = countedInMonth.filter((t) => isTransactionSettled(t))
+    const countedOpen = countedInMonth.filter(
+      (t) => !isTransactionSettled(t) && t.type !== 'transferencia',
+    )
+    const saldoRecebido = countedSettled
+      .filter((t) => t.type === 'receita')
+      .reduce((sum, t) => sum + t.amount, 0)
+    const saldoPago = countedSettled
+      .filter((t) => t.type === 'despesa')
+      .reduce((sum, t) => sum + t.amount, 0)
+    const saldoAReceber = countedOpen
+      .filter((t) => t.type === 'receita')
+      .reduce((sum, t) => sum + t.amount, 0)
+    const saldoAPagar = countedOpen
+      .filter((t) => t.type === 'despesa')
+      .reduce((sum, t) => sum + t.amount, 0)
+
+    // Sobra acumulada até o fim do mês anterior (realizado histórico, só quitados)
+    // — também apenas das contas contabilizadas.
+    const saldoSobra = counted
       .filter((t) => t.type !== 'transferencia' && t.date < start && isTransactionSettled(t))
       .reduce((sum, t) => sum + (t.type === 'receita' ? t.amount : -t.amount), 0)
 
     return {
+      // Quatro cards do mês — TODAS as contas (inalterados).
       recebido,
       pago,
       aReceber,
@@ -81,19 +125,33 @@ export default function InicioPage() {
       pendingPagarCount: openInMonth.filter((t) => t.type === 'despesa').length,
       settledReceberCount: settledInMonth.filter((t) => t.type === 'receita').length,
       settledPagarCount: settledInMonth.filter((t) => t.type === 'despesa').length,
-      sobraAnterior,
-      previstoEntrar: recebido + aReceber,
-      previstoSair: pago + aPagar,
+      // Saldo final do mês — somente contas contabilizadas.
+      saldoRecebido,
+      saldoPago,
+      saldoAReceber,
+      saldoAPagar,
+      saldoSobra,
+      saldoPrevistoEntrar: saldoRecebido + saldoAReceber,
+      saldoPrevistoSair: saldoPago + saldoAPagar,
     }
-  }, [transactions, start, next])
+  }, [transactions, start, next, isAccountExcluded])
 
-  const { recebido, pago, aReceber, aPagar, sobraAnterior, previstoEntrar, previstoSair } = summary
+  const { recebido, pago, aReceber, aPagar } = summary
+  const {
+    saldoRecebido,
+    saldoPago,
+    saldoAReceber,
+    saldoAPagar,
+    saldoSobra: sobraAnterior,
+    saldoPrevistoEntrar: previstoEntrar,
+    saldoPrevistoSair: previstoSair,
+  } = summary
   const totalPrevisto = sobraAnterior + previstoEntrar - previstoSair
-  const totalReal = sobraAnterior + recebido - pago
+  const totalReal = sobraAnterior + saldoRecebido - saldoPago
   const diferenca = totalReal - totalPrevisto
 
-  const pctEntradas = previstoEntrar > 0 ? Math.min((recebido / previstoEntrar) * 100, 100) : 0
-  const pctSaidas = previstoSair > 0 ? Math.min((pago / previstoSair) * 100, 100) : 0
+  const pctEntradas = previstoEntrar > 0 ? Math.min((saldoRecebido / previstoEntrar) * 100, 100) : 0
+  const pctSaidas = previstoSair > 0 ? Math.min((saldoPago / previstoSair) * 100, 100) : 0
 
   if (loading) return <InicioSkeleton />
 
@@ -173,13 +231,13 @@ export default function InicioPage() {
               label="Total a receber do mês"
               value={previstoEntrar}
               tone="success"
-              hint={`${brl.format(recebido)} recebido(s) + ${brl.format(aReceber)} em aberto`}
+              hint={`${brl.format(saldoRecebido)} recebido(s) + ${brl.format(saldoAReceber)} em aberto`}
             />
             <MiniRow
               label="Total a pagar do mês"
               value={previstoSair}
               tone="danger"
-              hint={`${brl.format(pago)} pago(s) + ${brl.format(aPagar)} em aberto`}
+              hint={`${brl.format(saldoPago)} pago(s) + ${brl.format(saldoAPagar)} em aberto`}
             />
 
             <div className="flex items-center justify-between rounded-xl bg-fin-surface/70 px-4 py-3 text-sm">
@@ -259,6 +317,19 @@ export default function InicioPage() {
           </div>
         </article>
       </section>
+
+      {excludedAccounts.length > 0 && (
+        <p className="flex items-start gap-2 px-1 text-xs text-fin-muted">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
+            Fora do saldo final do mês:{' '}
+            <strong className="font-medium text-fin-text">
+              {excludedAccounts.map((account) => account.name).join(', ')}
+            </strong>
+            . Para incluir novamente, edite a conta em Contas.
+          </span>
+        </p>
+      )}
 
       <p className="flex items-start gap-2 px-1 text-xs text-fin-muted">
         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />

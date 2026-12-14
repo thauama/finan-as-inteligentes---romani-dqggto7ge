@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-11T22:53:04.470Z",
+  "generatedAt": "2026-12-14T15:17:29.879Z",
   "collections": [
     {
       "name": "users",
@@ -100,6 +100,12 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "include_in_monthly_balance",
+          "type": "bool",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": ["CREATE INDEX idx_accounts_user ON accounts (user)"]

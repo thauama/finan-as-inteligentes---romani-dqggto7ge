@@ -8,6 +8,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Switch } from '@/components/ui/switch'
+import { Label } from '@/components/ui/label'
 import { useFinance } from '@/contexts/FinanceContext'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
 import { createAccount, updateAccount } from '@/services/accounts'
@@ -32,6 +34,7 @@ export function AccountModal({
     type: 'banco',
     initial_balance: 0,
     color: colors[0],
+    include_in_monthly_balance: true,
   })
   const [message, setMessage] = useState('')
   const [saving, setSaving] = useState(false)
@@ -45,8 +48,16 @@ export function AccountModal({
               type: account.type,
               initial_balance: account.initial_balance,
               color: account.color,
+              // Contas antigas sem o campo valem true (comportamento atual mantido).
+              include_in_monthly_balance: account.include_in_monthly_balance !== false,
             }
-          : { name: '', type: 'banco', initial_balance: 0, color: colors[0] },
+          : {
+              name: '',
+              type: 'banco',
+              initial_balance: 0,
+              color: colors[0],
+              include_in_monthly_balance: true,
+            },
       )
     }
   }, [open, account])
@@ -65,6 +76,7 @@ export function AccountModal({
       setSaving(false)
     }
   }
+  const switchId = 'account-include-monthly-balance'
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="border-fin-border bg-white sm:max-w-md">
@@ -126,6 +138,24 @@ export function AccountModal({
                 </button>
               ))}
             </div>
+          </div>
+          <div className="flex items-center justify-between gap-4 rounded-xl border border-fin-border bg-fin-surface/60 px-4 py-3">
+            <div className="min-w-0">
+              <Label htmlFor={switchId} className="text-[13px] font-medium">
+                Contabilizar no saldo final do mês
+              </Label>
+              <p className="mt-0.5 text-[11px] leading-snug text-fin-muted">
+                Desligue para contas como poupança reserva ou investimento não entrarem no resumo de
+                fechamento da aba Início.
+              </p>
+            </div>
+            <Switch
+              id={switchId}
+              checked={form.include_in_monthly_balance !== false}
+              onCheckedChange={(checked) =>
+                setForm({ ...form, include_in_monthly_balance: checked })
+              }
+            />
           </div>
           {message && <p className="rounded-lg bg-red-50 p-3 text-sm text-fin-danger">{message}</p>}
           <button type="submit" className="btn-primary w-full" disabled={saving}>

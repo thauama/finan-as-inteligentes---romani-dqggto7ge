@@ -6,11 +6,20 @@ export function listAccounts() {
 }
 
 export function createAccount(input: AccountInput) {
-  return pb.collection<Account>('accounts').create({ ...input, user: pb.authStore.record!.id })
+  return pb.collection<Account>('accounts').create({
+    // Default do app: incluir no saldo final do mês (PocketBase gravaria false
+    // quando o bool não é enviado, invertendo o comportamento padrão).
+    include_in_monthly_balance: true,
+    ...input,
+    user: pb.authStore.record!.id,
+  })
 }
 
 export function updateAccount(id: string, input: AccountInput) {
-  return pb.collection<Account>('accounts').update(id, input)
+  return pb.collection<Account>('accounts').update(id, {
+    include_in_monthly_balance: true,
+    ...input,
+  })
 }
 
 export function deleteAccount(id: string) {
