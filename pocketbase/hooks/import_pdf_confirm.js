@@ -94,12 +94,10 @@ routerAdd(
       const item = incoming[i] || {}
       const description = String(item.description || '').trim()
       const amount = Number(item.amount)
-      const type =
-        item.type === 'receita'
-          ? 'receita'
-          : item.type === 'transferencia'
-            ? 'transferencia'
-            : 'despesa'
+      // REGRA DO APP: toda linha importada nasce DESPESA — nunca receita.
+      // O cliente agora envia apenas 'despesa' e 'transferencia'; qualquer
+      // 'receita' legado é convertido aqui também (defesa extra).
+      const type = item.type === 'transferencia' ? 'transferencia' : 'despesa'
       const date = String(item.date || '').trim()
       let categoryId = type === 'transferencia' ? '' : String(item.category_id || '').trim()
       const fromAccountId = String(item.source_account_id || item.from_account_id || '').trim()
@@ -164,6 +162,15 @@ routerAdd(
           )
         }
       }
+      // Sinal original do documento (negativo = crédito/estorno na fatura):
+      // preservado numa nota para o conferente bater com o documento — o
+      // lançamento em si nasce sempre como DESPESA com valor positivo.
+      const originalAmount = Number(item.original_amount)
+      let originalNote = ''
+      if (isFinite(originalAmount) && originalAmount < 0) {
+        originalNote =
+          ' — crédito/estorno de R$ ' + (Math.round(-originalAmount * 100) / 100).toFixed(2)
+      }
       prepared.push({
         description: description.slice(0, 200),
         amount: Math.round(amount * 100) / 100,
@@ -174,6 +181,7 @@ routerAdd(
         to_account: type === 'transferencia' ? toAccountId : '',
         inst_current: instCurrent > 0 ? instCurrent : 0,
         inst_total: instCurrent > 0 ? instTotal : 0,
+        original_note: originalNote,
       })
     }
 
@@ -210,12 +218,13 @@ routerAdd(
       for (let i = 0; i < prepared.length; i++) {
         const item = prepared[i]
 
-        // Status: lançamento simples ou parcela ATUAL já veio lançada na fatura
-        // (quitada); parcelas FUTURAS e TRANSFERÊNCIAS nascem em aberto —
-        // não alteram o saldo até serem quitadas (regra vigente).
-        const settledStatus = item.type === 'receita' ? 'recebido' : 'pago'
+        // REGRA DO APP: TODOS os lançamentos importados nascem EM ABERTO —
+        // simples, parcela do mês atual, parcela futura ou transferência —
+        // para o usuário dar baixa manualmente depois (badge/seleção múltipla
+        // em Lançamentos). Não alteram o saldo até serem quitados.
         const isTransfer = item.type === 'transferencia'
         const transferStatus = 'em_aberto'
+        const settledStatus = 'em_aberto'
         const createRecord = function (
           description,
           date,
@@ -249,7 +258,7 @@ routerAdd(
           createRecord(
             item.description,
             item.date,
-            'Importado por PDF',
+            'Importado por PDF' + (item.original_note || ''),
             transferStatus,
             item.from_account,
             item.to_account,
@@ -258,7 +267,12 @@ routerAdd(
         }
 
         if (!item.inst_total) {
-          createRecord(item.description, item.date, 'Importado por PDF', settledStatus)
+          createRecord(
+            item.description,
+            item.date,
+            'Importado por PDF' + (item.original_note || ''),
+            settledStatus,
+          )
           continue
         }
 
@@ -270,7 +284,12 @@ routerAdd(
           token += alphabet.charAt(Math.floor(Math.random() * alphabet.length))
         }
         const suffix = ' #P' + token
-        const note = 'Importado por PDF — parcela ' + item.inst_current + '/' + item.inst_total
+        const note =
+          'Importado por PDF — parcela ' +
+          item.inst_current +
+          '/' +
+          item.inst_total +
+          (item.original_note || '')
         createRecord(
           withInstallmentNumber(item.description, item.inst_current, item.inst_total) + suffix,
           item.date,

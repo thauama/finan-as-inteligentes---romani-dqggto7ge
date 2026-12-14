@@ -1,6 +1,10 @@
 /**
  * Testes da importação de planilha Excel/CSV (sem IA) — fixtures com valores
  * INVENTADOS, no formato de fatura de cartão com cabeçalhos alternativos.
+ *
+ * REGRA DO APP (desde v0.0.75): TODA linha importada nasce como DESPESA com
+ * status em aberto — valores negativos (crédito/estorno) NUNCA viram receita;
+ * o sinal original fica em original_amount para o total da prévia bater.
  */
 import { describe, expect, it } from 'vitest'
 import { detectTransferHint, importSheetFile, parseAmountCell, parseCsv } from './importSheet'
@@ -44,10 +48,12 @@ describe('importSheetFile (fluxo completo, CSV — mesmo caminho de grid do xlsx
     expect(result.rowsRead).toBe(5)
     expect(result.rowsIgnored).toBe(2) // TOTAL + duplicada
     expect(result.draft).toHaveLength(3)
+    // TODO lançamento importado nasce DESPESA — inclusive o estorno.
     expect(result.draft[0]).toMatchObject({
       date: '2026-12-25',
       description: 'Loja A',
       amount: 94.78,
+      original_amount: 94.78,
       type: 'despesa',
     })
     expect(result.draft[1]).toMatchObject({
@@ -59,11 +65,14 @@ describe('importSheetFile (fluxo completo, CSV — mesmo caminho de grid do xlsx
     expect(result.draft[2]).toMatchObject({
       description: 'Cancelamento parcial de compra X',
       amount: 47.1,
-      type: 'receita',
+      original_amount: -47.1, // sinal original preservado (nunca receita)
+      type: 'despesa',
     })
+    // Nenhuma linha importada vira receita.
+    expect(result.draft.every((item) => item.type !== 'receita')).toBe(true)
   })
 
-  it('trata "Data Vencimento" e "Data" (fluxo extrato, sem inverter sinal)', async () => {
+  it('trata "Data Vencimento" e "Data" (fluxo extrato, também tudo despesa)', async () => {
     const csv = [
       'Data;Descrição;Valor',
       '2026-12-25;Mercado;100,00',
@@ -71,9 +80,13 @@ describe('importSheetFile (fluxo completo, CSV — mesmo caminho de grid do xlsx
     ].join('\n')
     const file = new File([csv], 'extrato.csv', { type: 'text/csv' })
     const result = await importSheetFile(file, CATEGORIES)
-    expect(result.draft[0]).toMatchObject({ type: 'despesa', amount: 100 })
-    // No extrato, descrição com "estorno"/"recebido" sugere receita.
-    expect(result.draft[1].type).toBe('receita')
+    expect(result.draft[0]).toMatchObject({ type: 'despesa', amount: 100, original_amount: 100 })
+    // Extrato também: descrição com "estorno"/"recebido" NÃO vira receita.
+    expect(result.draft[1]).toMatchObject({
+      type: 'despesa',
+      amount: 25,
+      original_amount: -25,
+    })
   })
 
   it('falha com mensagem clara quando não há coluna de data', async () => {
@@ -87,6 +100,14 @@ describe('importSheetFile (fluxo completo, CSV — mesmo caminho de grid do xlsx
     const file = new File([csv], 'extrato.csv', { type: 'text/csv' })
     const result = await importSheetFile(file, CATEGORIES)
     expect(result.draft[0].type).toBe('despesa')
+  })
+
+  it('transferências continuam tipo transferencia', async () => {
+    const csv = ['Data;Descrição;Valor', '2026-12-25;TED 12345;500,00'].join('\n')
+    const file = new File([csv], 'extrato.csv', { type: 'text/csv' })
+    const result = await importSheetFile(file, CATEGORIES)
+    expect(result.draft[0].type).toBe('transferencia')
+    expect(result.draft[0].category_id).toBe('')
   })
 })
 

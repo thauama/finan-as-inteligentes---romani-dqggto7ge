@@ -24,6 +24,13 @@ export interface PdfImportDraftItem {
   installment_current?: number
   /** Total de parcelas da compra — presente só quando é parcelada. */
   installment_total?: number
+  /**
+   * Valor COM o sinal original do documento (negativo = crédito/estorno na
+   * fatura). O lançamento nasce sempre como DESPESA com `amount` positivo;
+   * o sinal original é preservado aqui para o total da prévia bater com o
+   * documento — e vai para a nota do lançamento criado.
+   */
+  original_amount?: number
 }
 
 export interface PdfImportResult {
@@ -145,11 +152,14 @@ export async function importPdf(
     )
     return {
       created: 0,
+      // REGRA DO APP: toda linha importada nasce DESPESA (o usuário dá baixa
+      // depois). O que a IA classificou como receita continua despesa — o
+      // valor original (com sinal) vem em original_amount para o total bater.
       draft: (raw?.draft || []).map((item) => ({
         ...item,
-        type: (item.type === 'receita' || item.type === 'transferencia'
-          ? item.type
-          : 'despesa') as PdfImportDraftType,
+        type: (item.type === 'transferencia' ? item.type : 'despesa') as PdfImportDraftType,
+        original_amount:
+          item.original_amount ?? (item.type === 'receita' ? -Math.abs(item.amount) : item.amount),
       })) as PdfImportDraftItem[],
     }
   } catch (err) {
@@ -172,6 +182,9 @@ function itemToPayload(item: PdfImportDraftItem) {
     date: item.date,
     description: item.description,
     amount: item.amount,
+    // Sinal original do documento (negativo = crédito/estorno) — o hook
+    // guarda na nota do lançamento para o conferente da fatura bater.
+    original_amount: item.original_amount ?? item.amount,
     type: item.type,
     category_id: item.type === 'transferencia' ? '' : item.category_id,
     source_account_id: item.type === 'transferencia' ? item.source_account_id || '' : '',

@@ -8,12 +8,10 @@
  *   objeto Date da lib xlsx (cellDates) — sempre convertido para UTC, para a
  *   data não voltar um dia a menos no fuso brasileiro
  * - valor: "R$ 1.234,56", "1.234,56-", "(1.234,56)", "1234.56", US$ 1,234.56
- * - tipo: coluna única ("crédito"/"débito", "receita"/"despesa", +/-) OU
- *   colunas separadas de crédito e débito (cada uma vira receita/despesa)
- * - fatura de cartão: quando a coluna de data é um vencimento ("Dat
- *   Vencimento", "Data de vencimento"...), o sinal do valor é invertido na
- *   classificação — positivo = despesa (compra na fatura), negativo = receita
- *   (crédito/estorno). Linha de rodapé "TOTAL" é ignorada.
+ * - tipo: TODA linha importada nasce como DESPESA (regra do app: o usuário dá
+ *   baixa depois) — o sinal original do valor é preservado em `original_amount`
+ *   (negativo = crédito/estorno na fatura) para o total da prévia bater com o
+ *   documento. Linha de rodapé "TOTAL" é ignorada.
  */
 import * as XLSX from 'xlsx'
 import type { PdfImportDraftItem } from '@/services/pdfImport'
@@ -73,28 +71,6 @@ const HEADER_ALIASES: Record<
   debit: ['débito', 'debito', 'debit', 'saída', 'saida', 'out'],
   type: ['tipo', 'type', 'natureza', 'operação', 'operacao', 'movimento'],
 }
-
-const EXPENSE_HINTS = [
-  'débito',
-  'debito',
-  'debit',
-  'despesa',
-  'saída',
-  'saida',
-  'compra',
-  'pagamento',
-  'out',
-]
-const INCOME_HINTS = [
-  'crédito',
-  'credito',
-  'credit',
-  'receita',
-  'entrada',
-  'recebimento',
-  'estorno',
-  'in',
-]
 
 function normalizeHeader(value: unknown): string {
   return String(value ?? '')
@@ -210,28 +186,6 @@ export function parseAmountCell(value: unknown): number | null {
   return sign * n
 }
 
-function normalizeTypeCell(value: unknown): 'receita' | 'despesa' | '' {
-  const v = normalizeHeader(value)
-  if (!v) return ''
-  if (INCOME_HINTS.some((hint) => v.includes(hint))) return 'receita'
-  if (EXPENSE_HINTS.some((hint) => v.includes(hint))) return 'despesa'
-  return ''
-}
-
-/**
- * Inferência de tipo pela DESCRIÇÃO (coluna livre, pode ser longa): só conta
- * quando a palavra é um token inteiro — "Shein" não pode virar receita por
- * conter "in". Usado só no fluxo extrato (coluna de data comum).
- */
-function inferTypeFromText(text: string): 'receita' | 'despesa' | '' {
-  const v = normalizeHeader(text)
-  if (!v) return ''
-  const wordRe = (word: string) => new RegExp(`(?:^|[^a-z0-9])${word}(?:[^a-z0-9]|$)`)
-  if (INCOME_HINTS.some((hint) => wordRe(hint).test(v))) return 'receita'
-  if (EXPENSE_HINTS.some((hint) => wordRe(hint).test(v))) return 'despesa'
-  return ''
-}
-
 /**
  * Indícios de TRANSFERÊNCIA ENTRE CONTAS na descrição: transferência, TED,
  * DOC, Pix enviado/recebido para conta própria, aplicação/resgate de poupança.
@@ -302,18 +256,16 @@ export function suggestCategory(
 function buildDraftItem(input: {
   date: string
   description: string
+  /** Valor COM o sinal original do documento (negativo = crédito/estorno). */
   signed: number
-  explicitType: 'receita' | 'despesa' | ''
   categories: Array<{ id: string; name: string; type: string; parent?: string }>
 }): PdfImportDraftItem | null {
-  const { date, description, signed, explicitType, categories } = input
+  const { date, description, signed, categories } = input
   if (!date || !description || !signed) return null
-  // Transferência entre contas detectada na descrição vence o tipo por sinal:
-  // entra como type 'transferencia' (origem/destino são escolhidos na revisão).
+  // Transferência entre contas detectada na descrição: entra como
+  // type 'transferencia' (origem/destino são escolhidos na revisão).
   const transferNote = detectTransferHint(description)
-  const type: 'receita' | 'despesa' | 'transferencia' = transferNote
-    ? 'transferencia'
-    : explicitType || (signed < 0 ? 'despesa' : 'receita')
+  const type: 'despesa' | 'transferencia' = transferNote ? 'transferencia' : 'despesa'
   const amount = Math.abs(Math.round(signed * 100) / 100)
   if (amount <= 0) return null
   const item: PdfImportDraftItem = {
@@ -321,10 +273,13 @@ function buildDraftItem(input: {
     description: description.slice(0, 200),
     amount,
     type,
+    // Sinal original preservado (negativo = crédito/estorno): o total da
+    // prévia continua batendo com a fatura. NUNCA vira receita.
+    original_amount: signed < 0 ? -amount : amount,
     category_id:
       transferNote || type === 'transferencia'
         ? ''
-        : suggestCategory(description, type as 'receita' | 'despesa', categories),
+        : suggestCategory(description, 'despesa', categories),
     transfer_note: transferNote,
   }
   // Detecção de parcelamento (regex, sem IA): "LOJA - 3/6", "PARCELA 2/10",
@@ -347,8 +302,6 @@ function processRow(
   cols: Partial<Record<keyof typeof HEADER_ALIASES, number>>,
   categories: Array<{ id: string; name: string; type: string; parent?: string }>,
   hasHeader: boolean,
-  /** Coluna de data é vencimento de fatura de cartão: sinal invertido na classificação. */
-  dueDateMode: boolean,
 ): PdfImportDraftItem | null {
   const dateCell = cols.date !== undefined ? cells[cols.date] : undefined
   const descriptionCell = cols.description !== undefined ? cells[cols.description] : undefined
@@ -370,45 +323,20 @@ function processRow(
     const credit = parseAmountCell(creditCell)
     const debit = parseAmountCell(debitCell)
     if (credit && credit !== 0 && !debit) {
-      return buildDraftItem({
-        date,
-        description,
-        signed: Math.abs(credit),
-        explicitType: 'receita',
-        categories,
-      })
+      // Coluna de crédito: era receita/estorno — agora nasce despesa com o
+      // valor original positivo guardado (sinal preservado).
+      return buildDraftItem({ date, description, signed: Math.abs(credit), categories })
     }
     if (debit && debit !== 0 && !credit) {
-      return buildDraftItem({
-        date,
-        description,
-        signed: -Math.abs(debit),
-        explicitType: 'despesa',
-        categories,
-      })
+      return buildDraftItem({ date, description, signed: -Math.abs(debit), categories })
     }
   }
 
-  // Caso 2: coluna de valor única + (opcional) coluna de tipo.
-  let explicitType = cols.type !== undefined ? normalizeTypeCell(cells[cols.type]) : ''
+  // Caso 2: coluna de valor única. TODA linha nasce DESPESA; o sinal original
+  // do documento fica em original_amount (a coluna de tipo é ignorada).
   const amount = parseAmountCell(amountCell)
   if (amount === null) return null
-  if (dueDateMode) {
-    // Fatura de cartão: positivo = compra (despesa), negativo = crédito/estorno
-    // (receita). A descrição livre não participa (evita falsos positivos).
-    return buildDraftItem({
-      date,
-      description,
-      signed: amount,
-      explicitType: amount < 0 ? 'receita' : 'despesa',
-      categories,
-    })
-  }
-  // Se a descrição OU o valor carregam a palavra (ex.: "Pagamento -5.480,76"),
-  // tenta inferir da descrição; senão, sinal do valor.
-  const fromDescription = inferTypeFromText(description)
-  explicitType = fromDescription || explicitType
-  return buildDraftItem({ date, description, signed: amount, explicitType, categories })
+  return buildDraftItem({ date, description, signed: amount, categories })
 }
 
 export async function importSheetFile(
@@ -467,12 +395,6 @@ export async function importSheetFile(
   let cols = findColumns(grid[0] || [])
   let hasHeader = Object.keys(cols).length > 0
   let dataRows: SheetRow[] = grid.map((cells, index) => ({ cells, index })).slice(1)
-  // Fatura de cartão: a coluna de data é vencimento ("Dat Vencimento",
-  // "Data de vencimento"...) — positivo = compra, negativo = estorno.
-  const dueDateMode =
-    hasHeader &&
-    cols.date !== undefined &&
-    normalizeHeader((grid[0] || [])[cols.date]).includes('vencimento')
   if (!hasHeader) {
     // Sem cabeçalho: heurística de posição (data, descrição, valor...).
     cols = inferColumnsByPosition(grid)
@@ -510,7 +432,7 @@ export async function importSheetFile(
     rowsRead++
     // Com cabeçalho reconhecido, pula a própria linha de cabeçalho.
     if (hasHeader && row.index === 0) continue
-    const item = processRow(cells, cols, categories, hasHeader, dueDateMode)
+    const item = processRow(cells, cols, categories, hasHeader)
     if (!item) {
       rowsIgnored++
       continue

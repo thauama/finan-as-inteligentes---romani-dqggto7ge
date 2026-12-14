@@ -265,17 +265,24 @@ routerAdd(
         const amount = Number(t.amount)
         const isTransfer =
           t.type === 'transferencia' || t.type === 'transferência' || t.type === 'transfer'
-        const type = isTransfer ? 'transferencia' : t.type === 'receita' ? 'receita' : 'despesa'
+        // REGRA DO APP: TODA linha importada nasce DESPESA — nunca receita.
+        // O que a IA classificou como receita (pagamento de fatura, estorno,
+        // crédito) continua despesa, com o valor original NEGATIVO guardado em
+        // original_amount para o total da prévia bater com o documento.
+        const type = isTransfer ? 'transferencia' : 'despesa'
+        const originalAmount =
+          !isTransfer && t.type === 'receita' ? -Math.abs(amount) : Math.abs(amount)
         const description = String(t.description || '').trim()
         let date = String(t.date || '').trim()
         let categoryId = String(t.category_id || '').trim()
         const transferNote = isTransfer ? String(t.transfer_note || '').trim() : ''
         if (isTransfer) categoryId = ''
-        if (categoriesById[categoryId] && categoriesById[categoryId].type !== type) {
+        if (categoriesById[categoryId] && categoriesById[categoryId].type !== 'despesa') {
           categoryId = ''
         }
         if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = ''
         if (!description || !isFinite(amount) || amount <= 0 || !date) continue
+        const rounded = Math.round(amount * 100) / 100
         const key = date + '|' + description.toLowerCase() + '|' + Math.round(amount * 100)
         if (seen[key]) continue
         seen[key] = true
@@ -285,7 +292,8 @@ routerAdd(
             0,
             200,
           ),
-          amount: Math.round(amount * 100) / 100,
+          amount: rounded,
+          original_amount: Math.round(originalAmount * 100) / 100,
           type: type,
           category_id: categoriesById[categoryId] ? categoryId : '',
           category_name: categoriesById[categoryId] ? categoriesById[categoryId].name : '',

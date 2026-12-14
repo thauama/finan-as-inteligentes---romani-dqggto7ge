@@ -385,10 +385,20 @@ export function PdfImportModal({
         return !source || !destination || source === destination
       })(),
   ).length
+  // Total da fatura/extrato: soma os valores COM o sinal original do documento
+  // (original_amount; negativo = crédito/estorno). Lançamentos agora nascem
+  // todos como despesa, mas o total exibido continua batendo com o documento.
   const totalAmount = activeRows.reduce(
-    (sum, row) => sum + (row.type === 'despesa' ? row.amount : -row.amount),
+    (sum, row) => (row.type === 'transferencia' ? sum : sum + (row.original_amount ?? row.amount)),
     0,
   )
+  const creditCount = activeRows.filter(
+    (row) => row.type !== 'transferencia' && (row.original_amount ?? row.amount) < 0,
+  ).length
+  const creditNote =
+    creditCount > 0
+      ? `${creditCount} crédito(s)/estorno(s) na fatura (valor original negativo preservado)`
+      : ''
   const futureCount = activeRows.reduce(
     (sum, row) =>
       sum +
@@ -439,6 +449,9 @@ export function PdfImportModal({
           date: row.date,
           description: row.description,
           amount: row.amount,
+          // Sinal original do documento (negativo = crédito/estorno): vai para
+          // a nota do lançamento criado para o conferente da fatura bater.
+          original_amount: row.original_amount ?? row.amount,
           type: row.type,
           category_id: row.category_id,
           installment_current: row.installments ? row.installment_current || 0 : 0,
@@ -688,6 +701,7 @@ export function PdfImportModal({
                       totalAmount >= 0 ? '−' : '+'
                     } ${brl.format(Math.abs(totalAmount))}`}
                     isNegative={totalAmount > 0}
+                    creditNote={creditNote}
                   />
                 </div>
 
