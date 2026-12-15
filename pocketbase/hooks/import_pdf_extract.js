@@ -270,8 +270,11 @@ routerAdd(
         // crédito) continua despesa, com o valor original NEGATIVO guardado em
         // original_amount para o total da prévia bater com o documento.
         const type = isTransfer ? 'transferencia' : 'despesa'
+        // Sinal original do documento: receita da IA ou valor negativo
+        // (crédito/estorno/pagamento de fatura) ficam NEGATIVOS em
+        // original_amount; o lançamento em si nasce sempre DESPESA.
         const originalAmount =
-          !isTransfer && t.type === 'receita' ? -Math.abs(amount) : Math.abs(amount)
+          isTransfer || (amount >= 0 && t.type !== 'receita') ? Math.abs(amount) : -Math.abs(amount)
         const description = String(t.description || '').trim()
         let date = String(t.date || '').trim()
         let categoryId = String(t.category_id || '').trim()
@@ -281,9 +284,12 @@ routerAdd(
           categoryId = ''
         }
         if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = ''
-        if (!description || !isFinite(amount) || amount <= 0 || !date) continue
-        const rounded = Math.round(amount * 100) / 100
-        const key = date + '|' + description.toLowerCase() + '|' + Math.round(amount * 100)
+        // A IA pode devolver valor negativo mesmo com o prompt pedindo positivo
+        // (ex.: pagamento de fatura "-5.480,76"): NÃO descartar — nasce despesa
+        // com o sinal original preservado em original_amount.
+        if (!description || !isFinite(amount) || amount === 0 || !date) continue
+        const rounded = Math.round(Math.abs(amount) * 100) / 100
+        const key = date + '|' + description.toLowerCase() + '|' + Math.round(rounded * 100)
         if (seen[key]) continue
         seen[key] = true
         merged.push({
