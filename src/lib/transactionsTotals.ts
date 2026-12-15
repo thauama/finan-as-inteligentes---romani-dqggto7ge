@@ -42,11 +42,15 @@ export function isImportedRefundNote(notes: string | undefined | null): boolean 
 }
 
 /** Extrai o valor do crédito/estorno da nota gravada pelo hook. */
-function refundNoteValue(notes: string): number {
+export function refundNoteValue(notes: string): number {
   const match = notes.match(/cr[eé]dito\/estorno de R\$\s*([\d.,]+)/i)
   if (!match) return 0
-  // O hook grava com ponto decimal ("47.10"); aceita também vírgula.
-  const value = Number(match[1].replace(/\./g, '').replace(',', '.'))
+  // O hook grava com ponto decimal ("47.10") — sem vírgula, o ponto É decimal.
+  // Só tratamos ponto como separador de milhar quando há vírgula ("1.234,56");
+  // tratar "47.10" como milhar inflava a subtração do estorno (47.10 → 4710).
+  const raw = match[1]
+  const normalized = raw.includes(',') ? raw.replace(/\./g, '').replace(',', '.') : raw
+  const value = Number(normalized)
   return Number.isFinite(value) ? value : 0
 }
 

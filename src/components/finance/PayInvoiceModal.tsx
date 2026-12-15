@@ -18,15 +18,18 @@ import { payCardInvoice } from '@/services/cardInvoice'
 import { accountBalance } from '@/lib/balances'
 import { brl, formatDate, todayInput } from '@/lib/format'
 import { isTransactionSettled } from '@/lib/transactionTypes'
+import { isImportedRefundNote, refundNoteValue } from '@/lib/transactionsTotals'
 import type { Account, Transaction } from '@/types/finance'
 
 /**
  * Modal "Pagar fatura" de cartão (Dashboard, menu ⋮ do cartão).
  *
- * A fatura é POR VENCIMENTO: as despesas em aberto do cartão são agrupadas
+ * A fatura é POR VENCIMENTO: os lançamentos em aberto do cartão são agrupados
  * pela data de vencimento e o usuário escolhe qual vencimento pagar (o mais
  * antigo vem pré-selecionado). O total exibido e o valor do pagamento são a
- * soma apenas das despesas daquele vencimento. Ao confirmar, a rota dedicada
+ * soma das despesas daquele vencimento MENOS os estornos/créditos importados
+ * (receita nova ou despesa legada com a marca na nota). Ao confirmar, a rota
+ * dedicada
  * do backend, em uma transação:
  * 1. baixa as despesas em aberto DESTE vencimento — por inteiro, nunca
  *    parcial (se o valor não cobre o total, nada é baixado); e
@@ -35,11 +38,12 @@ import type { Account, Transaction } from '@/types/finance'
  *
  * Cancelar/fechar não altera nada.
  */
-
 interface DueGroup {
   /** Data de vencimento no formato YYYY-MM-DD (chave do agrupamento). */
   dueDate: string
   expenses: Transaction[]
+  /** Estornos do vencimento (receita nova + despesa legada com nota). */
+  refunds: number
   total: number
 }
 
@@ -72,25 +76,45 @@ export function PayInvoiceModal({
   const [error, setError] = useState('')
   const [authError, setAuthError] = useState(false)
 
-  /** Despesas em aberto do cartão, agrupadas por data de vencimento. */
+  /**
+   * Lançamentos em aberto do cartão agrupados por data de vencimento. Despesas
+   * somam no total; estornos/créditos importados DESCONTAM — nos dois formatos
+   * de gravação: receita nova (v0.0.78, amount = valor absoluto, nota
+   * "crédito/estorno") e despesa legada da regra anterior (nota com a marca e
+   * o valor do crédito). A fatura é o que consta no PDF: despesas − estornos.
+   */
   const dueGroups = useMemo<DueGroup[]>(() => {
     if (!card) return []
-    const byDate = new Map<string, Transaction[]>()
+    const byDate = new Map<
+      string,
+      { expenses: Transaction[]; refundExpenses: Transaction[]; refunds: number }
+    >()
     for (const t of transactions) {
-      if (t.account !== card.id || t.type !== 'despesa' || isTransactionSettled(t)) continue
+      if (t.account !== card.id || isTransactionSettled(t)) continue
+      if (t.type !== 'despesa' && t.type !== 'receita') continue
+      const legacyRefund = t.type === 'despesa' && isImportedRefundNote(t.notes)
       const key = t.date.slice(0, 10)
-      const list = byDate.get(key)
-      if (list) {
-        list.push(t)
+      const group = byDate.get(key) || { expenses: [], refundExpenses: [], refunds: 0 }
+      if (legacyRefund) {
+        // Despesa legada da regra antiga: entra na lista (para baixa e exibição)
+        // mas o VALOR do crédito sai da soma (nota traz o valor exato).
+        group.refunds += refundNoteValue(t.notes || '') || t.amount
+        group.refundExpenses.push(t)
+      } else if (t.type === 'receita') {
+        group.refunds += t.amount
       } else {
-        byDate.set(key, [t])
+        group.expenses.push(t)
       }
+      byDate.set(key, group)
     }
     return Array.from(byDate.entries())
-      .map(([dueDate, expenses]) => ({
+      .map(([dueDate, group]) => ({
         dueDate,
-        expenses: expenses.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)),
-        total: expenses.reduce((sum, t) => sum + t.amount, 0),
+        expenses: [...group.expenses, ...group.refundExpenses].sort((a, b) =>
+          a.date < b.date ? -1 : a.date > b.date ? 1 : 0,
+        ),
+        refunds: group.refunds,
+        total: Math.max(0, group.expenses.reduce((sum, t) => sum + t.amount, 0) - group.refunds),
       }))
       .sort((a, b) => (a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : 0))
   }, [card, transactions])
@@ -232,6 +256,9 @@ export function PayInvoiceModal({
                         <option key={group.dueDate} value={group.dueDate}>
                           {formatDate(group.dueDate)} — {group.expenses.length} despesa(s) —{' '}
                           {brl.format(group.total)}
+                          {group.refunds > 0
+                            ? ` (− ${brl.format(group.refunds)} em estorno(s))`
+                            : ''}
                         </option>
                       ))}
                     </select>
@@ -243,6 +270,11 @@ export function PayInvoiceModal({
                   <p className="mt-0.5 text-xl font-bold text-fin-text">
                     {brl.format(invoiceTotal)}
                   </p>
+                  {selectedGroup && selectedGroup.refunds > 0 && (
+                    <p className="text-xs text-emerald-800">
+                      Já inclui − {brl.format(selectedGroup.refunds)} em crédito(s)/estorno(s).
+                    </p>
+                  )}
                   <p className="mt-1 text-xs text-fin-muted">
                     {selectedGroup && selectedGroup.expenses.length > 0
                       ? `${selectedGroup.expenses.length} despesa(s) com vencimento em ${formatDate(selectedGroup.dueDate)}:`

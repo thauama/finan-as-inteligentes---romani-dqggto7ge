@@ -86,28 +86,59 @@ routerAdd(
           throw new BadRequestError('A conta de pagamento deve ser diferente do cartão.')
         }
 
-        // ---- 2. Despesas em aberto do cartão, mais antigas primeiro ----
-        // Com due_date, só entram as despesas daquele vencimento.
+        // ---- 2. Lançamentos em aberto do cartão, mais antigos primeiro ----
+        // A fatura é o que consta no documento: DESPESAS − ESTORNOS. Estornos
+        // existem em dois formatos (ambos descontam do total):
+        //  a) v0.0.78+: type='receita' com amount = valor absoluto do crédito;
+        //  b) legado: type='despesa' com a marca "crédito/estorno de R$ X" na
+        //     nota (o valor sai da soma, mas o lançamento continua na baixa).
+        // Com due_date, só entram os lançamentos daquele vencimento.
         let filter =
           "user = '" +
           userId +
           "' && account = '" +
           card.id +
-          "' && type = 'despesa' && status = 'em_aberto'"
+          "' && (type = 'despesa' || type = 'receita') && status = 'em_aberto'"
         if (hasDueDate) {
           filter += " && date >= '" + dueDateRaw + " 00:00:00.000Z'"
           filter += " && date <= '" + dueDateRaw + " 23:59:59.999Z'"
         }
         // Sintaxe de sort do PocketBase: campo puro = asc, prefixo '-' = desc.
         // "date asc" (estilo SQL) retorna "invalid sort field" — v0.0.70.
-        const openExpenses = txApp.findRecordsByFilter('transactions', filter, 'date,created', 0, 0)
+        const openTx = txApp.findRecordsByFilter('transactions', filter, 'date,created', 0, 0)
+        const openExpenses = []
+        const refundMark = /cr[eé]dito\/estorno/i
+        let expensesSum = 0
+        for (let i = 0; i < openTx.length; i++) {
+          const t = openTx[i]
+          if (t.getString('type') === 'receita') {
+            // Estorno novo (receita): desconta do total, fora da baixa.
+            invoiceTotal -= t.getFloat('amount')
+            continue
+          }
+          const notes = t.getString('notes') || ''
+          if (refundMark.test(notes)) {
+            // Estorno legado (despesa com marca): o valor do crédito sai da
+            // soma (a nota traz o valor exato) e o lançamento fica na baixa.
+            const m = notes.match(/cr[eé]dito\/estorno de R\$\s*([\d.,]+)/i)
+            let refund = 0
+            if (m) {
+              const raw = m[1]
+              const normalized =
+                raw.indexOf(',') >= 0 ? raw.split('.').join('').replace(',', '.') : raw
+              const parsed = Number(normalized)
+              refund = Number.isFinite(parsed) ? parsed : 0
+            }
+            invoiceTotal -= refund || t.getFloat('amount')
+            if (hasDueDate) expensesSum += refund || t.getFloat('amount')
+          }
+          openExpenses.push(t)
+        }
 
         if (hasDueDate) {
           // ---- 3a. Fatura de UM vencimento: baixa só se o valor cobre o
-          // total daquele vencimento. Despesa inteira, nunca parcial.
-          for (let i = 0; i < openExpenses.length; i++) {
-            invoiceTotal += openExpenses[i].getFloat('amount')
-          }
+          // total daquele vencimento (despesas − estornos). Despesa inteira,
+          // nunca parcial.
           if (openExpenses.length === 0) {
             throw new BadRequestError('Não há despesas em aberto com esse vencimento.')
           }
@@ -125,6 +156,13 @@ routerAdd(
             tx.set('status', 'pago')
             txApp.save(tx)
             paidCount++
+            // Consistência: a baixa é "por inteiro" do vencimento. O valor da
+            // despesa com marca de estorno legada já saiu da soma (expensesSum
+            // recebeu o valor do crédito da nota), então aqui só soma o
+            // remanescente das despesas normais.
+            if (!(tx.getString('notes') || '').match(refundMark)) {
+              expensesSum -= tx.getFloat('amount')
+            }
           }
         } else {
           // ---- 3b. Sem vencimento: baixa em ordem cronológica até somar o
