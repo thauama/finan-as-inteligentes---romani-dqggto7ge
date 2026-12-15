@@ -258,7 +258,9 @@ export default function TransactionsPage() {
    * Somatória dos lançamentos LISTADOS com os filtros ativos (período, conta,
    * status, busca, categoria...) — a lista completa filtrada, não só a página.
    * Despesas saem, receitas entram; transferências ficam fora (e aparecem num
-   * total próprio); crédito/estorno importado é debitado das despesas.
+   * total próprio). Estorno importado (PDF/Excel) nasce como RECEITA e soma nas
+   * receitas; lançamentos LEGADOS (despesa com nota de crédito/estorno) ainda
+   * são debitados das despesas.
    */
   const totals = useMemo(() => computeTransactionsTotals(sorted), [sorted])
 
