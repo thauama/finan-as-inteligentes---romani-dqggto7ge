@@ -26,9 +26,10 @@ export interface PdfImportDraftItem {
   installment_total?: number
   /**
    * Valor COM o sinal original do documento (negativo = crédito/estorno na
-   * fatura). O lançamento nasce sempre como DESPESA com `amount` positivo;
-   * o sinal original é preservado aqui para o total da prévia bater com o
-   * documento — e vai para a nota do lançamento criado.
+   * fatura). Linha positiva nasce DESPESA com `amount` positivo; linha
+   * negativa nasce RECEITA com `amount` = |valor| — o sinal original é
+   * preservado aqui para o total da prévia bater com o documento — e vai
+   * para a nota do lançamento criado.
    */
   original_amount?: number
 }
@@ -152,15 +153,25 @@ export async function importPdf(
     )
     return {
       created: 0,
-      // REGRA DO APP: toda linha importada nasce DESPESA (o usuário dá baixa
-      // depois). O que a IA classificou como receita continua despesa — o
-      // valor original (com sinal) vem em original_amount para o total bater.
-      draft: (raw?.draft || []).map((item) => ({
-        ...item,
-        type: (item.type === 'transferencia' ? item.type : 'despesa') as PdfImportDraftType,
-        original_amount:
-          item.original_amount ?? (item.type === 'receita' ? -Math.abs(item.amount) : item.amount),
-      })) as PdfImportDraftItem[],
+      // REGRA DO APP: linha positiva nasce DESPESA; linha NEGATIVA
+      // (estorno/crédito — original_amount < 0 ou type 'receita' da IA) nasce
+      // RECEITA com o valor ABSOLUTO, para somar nas receitas de Lançamentos e
+      // nos cards da Início. Transferência é a única exceção.
+      draft: (raw?.draft || []).map((item) => {
+        const original =
+          item.original_amount ?? (item.type === 'receita' ? -Math.abs(item.amount) : item.amount)
+        const isRefund = item.type !== 'transferencia' && (original < 0 || item.type === 'receita')
+        return {
+          ...item,
+          type: (item.type === 'transferencia'
+            ? item.type
+            : isRefund
+              ? 'receita'
+              : 'despesa') as PdfImportDraftType,
+          amount: Math.abs(item.amount),
+          original_amount: original,
+        }
+      }) as PdfImportDraftItem[],
     }
   } catch (err) {
     throw toPdfImportError(err)
@@ -178,6 +189,8 @@ function toFormBody(file: File): FormData {
 export const CONFIRM_BATCH_SIZE = 100
 
 function itemToPayload(item: PdfImportDraftItem) {
+  // O backend aceita 'receita' (estorno importado) — só transferências vêm com
+  // contas de origem/destino; receita/despesa seguem para a conta do documento.
   return {
     date: item.date,
     description: item.description,

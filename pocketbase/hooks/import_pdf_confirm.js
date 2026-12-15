@@ -93,11 +93,23 @@ routerAdd(
     for (let i = 0; i < incoming.length; i++) {
       const item = incoming[i] || {}
       const description = String(item.description || '').trim()
-      const amount = Number(item.amount)
-      // REGRA DO APP: toda linha importada nasce DESPESA — nunca receita.
-      // O cliente agora envia apenas 'despesa' e 'transferencia'; qualquer
-      // 'receita' legado é convertido aqui também (defesa extra).
-      const type = item.type === 'transferencia' ? 'transferencia' : 'despesa'
+      // Sinal original do documento vem ANTES de normalizar o valor: é ele que
+      // decide se a linha é estorno (receita) ou despesa comum.
+      const originalAmount = Number(item.original_amount)
+      const rawAmount = Number(item.amount)
+      // REGRA DO APP: linha positiva nasce DESPESA; linha NEGATIVA
+      // (original_amount < 0 ou amount negativo — estorno/crédito) nasce
+      // RECEITA com o valor absoluto. 'receita' legado do cliente continua
+      // aceito como receita. Transferência é a única exceção.
+      const type =
+        item.type === 'transferencia'
+          ? 'transferencia'
+          : rawAmount < 0 ||
+              (isFinite(originalAmount) && originalAmount < 0) ||
+              item.type === 'receita'
+            ? 'receita'
+            : 'despesa'
+      const amount = Math.abs(rawAmount)
       const date = String(item.date || '').trim()
       let categoryId = type === 'transferencia' ? '' : String(item.category_id || '').trim()
       const fromAccountId = String(item.source_account_id || item.from_account_id || '').trim()
@@ -106,6 +118,9 @@ routerAdd(
       const instTotal = Number(item.installment_total) || 0
       if (!description) {
         return e.badRequestError('Todo lançamento precisa de uma descrição.')
+      }
+      if (!isFinite(rawAmount) || rawAmount === 0) {
+        return e.badRequestError('Todo lançamento precisa de um valor maior que zero.')
       }
       if (!isFinite(amount) || amount <= 0) {
         return e.badRequestError('Todo lançamento precisa de um valor maior que zero.')
@@ -136,7 +151,7 @@ routerAdd(
           )
         }
       }
-      if (categoryId) {
+      if (categoryId && type !== 'transferencia') {
         if (!categoriesById[categoryId]) {
           return e.badRequestError('Categoria inválida em um dos lançamentos.')
         }
@@ -163,9 +178,8 @@ routerAdd(
         }
       }
       // Sinal original do documento (negativo = crédito/estorno na fatura):
-      // preservado numa nota para o conferente bater com o documento — o
-      // lançamento em si nasce sempre como DESPESA com valor positivo.
-      const originalAmount = Number(item.original_amount)
+      // preservado numa nota — o lançamento nasce como RECEITA com o valor
+      // absoluto, e a nota indica de onde veio o crédito.
       let originalNote = ''
       if (isFinite(originalAmount) && originalAmount < 0) {
         originalNote =

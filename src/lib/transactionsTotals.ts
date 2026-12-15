@@ -8,14 +8,14 @@
  * - Receita: entrada (+)
  * - Transferência: FORA das despesas/receitas (movem dinheiro entre contas) —
  *   contabilizada à parte em `transfers`.
- * - Crédito/estorno importado (PDF/Excel): nasce como DESPESA com valor
- *   positivo e a nota "— crédito/estorno de R$ X" gravada pelo hook
- *   import_pdf_confirm. Para a somatória bater com o documento — mesma base
- *   usada pelo total da revisão de importação — ele é DEBITADO da saída e
- *   contado em `refunds`.
+ * - Crédito/estorno importado (PDF/Excel): desde v0.0.77 nasce como RECEITA
+ *   com valor positivo, então entra naturalmente em `income`. Lançamentos
+ *   LEGADOS da regra anterior (despesa com nota "— crédito/estorno de R$ X")
+ *   continuam sendo debitados das saídas e contados em `refunds`, para a
+ *   coluna não inflar com estornos gravados antes da mudança.
  */
 export interface TransactionsTotals {
-  /** Total de saídas (despesas), já descontando créditos/estornos importados. */
+  /** Total de saídas (despesas). */
   expenses: number
   /** Total de entradas (receitas). */
   income: number
@@ -23,7 +23,7 @@ export interface TransactionsTotals {
   result: number
   /** Valor movimentado em transferências (fora do resultado). */
   transfers: number
-  /** Soma dos créditos/estornos importados (debitados das saídas). */
+  /** Soma dos créditos/estornos importados legados (debitados das saídas). */
   refunds: number
 }
 
@@ -31,8 +31,8 @@ export interface TransactionsTotals {
 const REFUND_NOTE_MARK = 'crédito/estorno'
 
 /**
- * Indica se a nota do lançamento marca um crédito/estorno importado.
- * Checa a marca exata gravada pelo hook (e a forma antiga, com ponto decimal),
+ * Indica se a nota do lançamento marca um crédito/estorno importado LEGADO
+ * (regra antiga: nascia como despesa). Checa a marca exata gravada pelo hook
  * para não classificar qualquer nota com a palavra "crédito" como estorno.
  */
 export function isImportedRefundNote(notes: string | undefined | null): boolean {
@@ -73,7 +73,7 @@ export function computeTransactionsTotals(
       income += amount
       continue
     }
-    // Despesa — crédito/estorno importado é debitado da saída.
+    // Despesa legada com nota de estorno: debitada da saída.
     if (isImportedRefundNote(transaction.notes)) {
       const refundValue = refundNoteValue(transaction.notes!) || amount
       refunds += refundValue

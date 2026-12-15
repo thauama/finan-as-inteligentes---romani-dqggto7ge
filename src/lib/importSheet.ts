@@ -8,10 +8,11 @@
  *   objeto Date da lib xlsx (cellDates) — sempre convertido para UTC, para a
  *   data não voltar um dia a menos no fuso brasileiro
  * - valor: "R$ 1.234,56", "1.234,56-", "(1.234,56)", "1234.56", US$ 1,234.56
- * - tipo: TODA linha importada nasce como DESPESA (regra do app: o usuário dá
- *   baixa depois) — o sinal original do valor é preservado em `original_amount`
- *   (negativo = crédito/estorno na fatura) para o total da prévia bater com o
- *   documento. Linha de rodapé "TOTAL" é ignorada.
+ * - tipo: linha POSITIVA nasce DESPESA; linha NEGATIVA (crédito/estorno, ex.:
+ *   -47,10) nasce RECEITA com o valor ABSOLUTO, para contabilizar nas receitas
+ *   de Lançamentos e nos cards da Início — o sinal original do valor fica em
+ *   `original_amount` para o total da prévia bater com o documento. Linha de
+ *   rodapé "TOTAL" é ignorada.
  */
 import * as XLSX from 'xlsx'
 import type { PdfImportDraftItem } from '@/services/pdfImport'
@@ -265,7 +266,15 @@ function buildDraftItem(input: {
   // Transferência entre contas detectada na descrição: entra como
   // type 'transferencia' (origem/destino são escolhidos na revisão).
   const transferNote = detectTransferHint(description)
-  const type: 'despesa' | 'transferencia' = transferNote ? 'transferencia' : 'despesa'
+  // REGRA DO APP: linha POSITIVA nasce DESPESA; linha NEGATIVA (estorno/
+  // crédito) nasce RECEITA com o valor ABSOLUTO — só não vale para
+  // transferência (única exceção).
+  const isRefund = signed < 0 && !transferNote
+  const type: 'despesa' | 'receita' | 'transferencia' = transferNote
+    ? 'transferencia'
+    : isRefund
+      ? 'receita'
+      : 'despesa'
   const amount = Math.abs(Math.round(signed * 100) / 100)
   if (amount <= 0) return null
   const item: PdfImportDraftItem = {
@@ -274,12 +283,12 @@ function buildDraftItem(input: {
     amount,
     type,
     // Sinal original preservado (negativo = crédito/estorno): o total da
-    // prévia continua batendo com a fatura. NUNCA vira receita.
+    // prévia continua batendo com a fatura.
     original_amount: signed < 0 ? -amount : amount,
     category_id:
       transferNote || type === 'transferencia'
         ? ''
-        : suggestCategory(description, 'despesa', categories),
+        : suggestCategory(description, isRefund ? 'receita' : 'despesa', categories),
     transfer_note: transferNote,
   }
   // Detecção de parcelamento (regex, sem IA): "LOJA - 3/6", "PARCELA 2/10",
@@ -323,8 +332,7 @@ function processRow(
     const credit = parseAmountCell(creditCell)
     const debit = parseAmountCell(debitCell)
     if (credit && credit !== 0 && !debit) {
-      // Coluna de crédito: era receita/estorno — agora nasce despesa com o
-      // valor original positivo guardado (sinal preservado).
+      // Coluna de crédito: receita/estorno — o crédito vai como RECEITA.
       return buildDraftItem({ date, description, signed: Math.abs(credit), categories })
     }
     if (debit && debit !== 0 && !credit) {
@@ -332,8 +340,8 @@ function processRow(
     }
   }
 
-  // Caso 2: coluna de valor única. TODA linha nasce DESPESA; o sinal original
-  // do documento fica em original_amount (a coluna de tipo é ignorada).
+  // Caso 2: coluna de valor única. O sinal decide: positivo = despesa,
+  // negativo = receita (estorno) — a coluna de tipo é ignorada.
   const amount = parseAmountCell(amountCell)
   if (amount === null) return null
   return buildDraftItem({ date, description, signed: amount, categories })

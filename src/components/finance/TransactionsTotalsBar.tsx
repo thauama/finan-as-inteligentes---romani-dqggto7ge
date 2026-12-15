@@ -1,3 +1,12 @@
+/**
+ * Faixa de totais da aba Lançamentos: despesas, receitas e resultado dos
+ * lançamentos atualmente LISTADOS (filtros aplicados, antes da paginação).
+ * Zerada quando a lista está vazia — nunca quebra.
+ *
+ * Estornos importados (PDF/Excel) agora nascem como RECEITA, então aparecem
+ * naturalmente no card de Receitas — a nota antiga "já descontado(s) das
+ * despesas" só fica visível para lançamentos da regra anterior (legado).
+ */
 import { ArrowDownRight, ArrowUpRight, ArrowLeftRight, Scale } from 'lucide-react'
 
 import { brl } from '@/lib/format'
@@ -10,11 +19,6 @@ function brlSigned(value: number): string {
   return value < 0 ? `− ${formatted}` : value > 0 ? `+ ${formatted}` : formatted
 }
 
-/**
- * Faixa de totais da aba Lançamentos: despesas, receitas e resultado dos
- * lançamentos atualmente LISTADOS (filtros aplicados, antes da paginação).
- * Zerada quando a lista está vazia — nunca quebra.
- */
 export function TransactionsTotalsBar({
   totals,
   count,
@@ -77,8 +81,8 @@ export function TransactionsTotalsBar({
       </div>
       {totals.refunds > 0 && (
         <p className="mt-3 text-xs text-fin-muted">
-          Inclui {totals.refunds > 0 ? brl.format(totals.refunds) : ''} em crédito(s)/estorno(s)
-          importado(s), já descontado(s) das despesas.
+          Inclui {brl.format(totals.refunds)} em crédito(s)/estorno(s) importado(s) pela regra
+          anterior — lançamento(s) antigo(s), já descontado(s) das despesas.
         </p>
       )}
       <p className="mt-3 text-xs text-fin-muted">

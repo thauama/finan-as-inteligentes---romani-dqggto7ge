@@ -265,22 +265,25 @@ routerAdd(
         const amount = Number(t.amount)
         const isTransfer =
           t.type === 'transferencia' || t.type === 'transferência' || t.type === 'transfer'
-        // REGRA DO APP: TODA linha importada nasce DESPESA — nunca receita.
-        // O que a IA classificou como receita (pagamento de fatura, estorno,
-        // crédito) continua despesa, com o valor original NEGATIVO guardado em
-        // original_amount para o total da prévia bater com o documento.
-        const type = isTransfer ? 'transferencia' : 'despesa'
-        // Sinal original do documento: receita da IA ou valor negativo
-        // (crédito/estorno/pagamento de fatura) ficam NEGATIVOS em
-        // original_amount; o lançamento em si nasce sempre DESPESA.
-        const originalAmount =
-          isTransfer || (amount >= 0 && t.type !== 'receita') ? Math.abs(amount) : -Math.abs(amount)
+        // REGRA DO APP: linha com valor NEGATIVO (estorno/crédito) nasce como
+        // RECEITA com o valor absoluto — para contabilizar nas receitas de
+        // Lançamentos e nos cards de recebimentos da Início. Linha positiva
+        // nasce DESPESA (padrão). Transferência é a única exceção.
+        const isRefund = !isTransfer && (t.type === 'receita' || amount < 0)
+        const type = isTransfer ? 'transferencia' : isRefund ? 'receita' : 'despesa'
+        // Sinal original do documento preservado em original_amount (negativo =
+        // crédito/estorno) — o total da prévia continua batendo com a fatura e
+        // o confirm grava a nota "— crédito/estorno de R$ X".
+        const originalAmount = isTransfer || !isRefund ? Math.abs(amount) : -Math.abs(amount)
         const description = String(t.description || '').trim()
         let date = String(t.date || '').trim()
         let categoryId = String(t.category_id || '').trim()
         const transferNote = isTransfer ? String(t.transfer_note || '').trim() : ''
         if (isTransfer) categoryId = ''
-        if (categoriesById[categoryId] && categoriesById[categoryId].type !== 'despesa') {
+        // A categoria sugerida precisa ser do MESMO tipo do lançamento criado
+        // (receita só aceita categoria de receita; despesa, de despesa).
+        const expectedCatType = type === 'receita' ? 'receita' : 'despesa'
+        if (categoriesById[categoryId] && categoriesById[categoryId].type !== expectedCatType) {
           categoryId = ''
         }
         if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = ''

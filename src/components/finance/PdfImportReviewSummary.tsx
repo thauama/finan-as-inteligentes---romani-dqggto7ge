@@ -7,8 +7,8 @@ interface Props {
   duplicates: number
   totalFormatted: string
   isNegative: boolean
-  /** Linhas de crédito/estorno detectadas (valor original negativo preservado). */
-  creditNote?: string
+  /** Quantidade de linhas de crédito/estorno (valor original negativo). */
+  refunds: number
 }
 
 /**
@@ -22,7 +22,7 @@ export function PdfImportReviewSummary({
   duplicates,
   totalFormatted,
   isNegative,
-  creditNote,
+  refunds,
 }: Props) {
   return (
     <div className="rounded-xl bg-fin-surface px-4 py-2.5 text-right">
@@ -33,10 +33,10 @@ export function PdfImportReviewSummary({
         {totalFormatted}
       </p>
       <div className="mt-1 space-y-0.5">
-        {creditNote && (
+        {refunds > 0 && (
           <p className="flex items-center justify-end gap-1 text-[11px] text-fin-muted">
             <TrendingDown className="h-3 w-3" />
-            {creditNote}
+            {refunds} estorno(s) importado(s) como receita (crédito na fatura)
           </p>
         )}
         {futureInstallments > 0 && (
@@ -51,7 +51,7 @@ export function PdfImportReviewSummary({
             {duplicates} possível(is) duplicado(s) fora do envio
           </p>
         )}
-        {futureInstallments === 0 && duplicates === 0 && !creditNote && (
+        {futureInstallments === 0 && duplicates === 0 && refunds === 0 && (
           <p className="flex items-center justify-end gap-1 text-[11px] text-fin-muted">
             <Layers className="h-3 w-3" />
             {total} linha(s) lida(s)

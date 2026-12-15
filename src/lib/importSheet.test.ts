@@ -2,9 +2,10 @@
  * Testes da importação de planilha Excel/CSV (sem IA) — fixtures com valores
  * INVENTADOS, no formato de fatura de cartão com cabeçalhos alternativos.
  *
- * REGRA DO APP (desde v0.0.75): TODA linha importada nasce como DESPESA com
- * status em aberto — valores negativos (crédito/estorno) NUNCA viram receita;
- * o sinal original fica em original_amount para o total da prévia bater.
+ * REGRA DO APP (desde v0.0.77): linha POSITIVA nasce como DESPESA com status
+ * em aberto; linha NEGATIVA (crédito/estorno) nasce como RECEITA com valor
+ * absoluto — o sinal original fica em original_amount para o total da prévia
+ * bater. Transferência é a única exceção.
  */
 import { describe, expect, it } from 'vitest'
 import { detectTransferHint, importSheetFile, parseAmountCell, parseCsv } from './importSheet'
@@ -48,7 +49,7 @@ describe('importSheetFile (fluxo completo, CSV — mesmo caminho de grid do xlsx
     expect(result.rowsRead).toBe(5)
     expect(result.rowsIgnored).toBe(2) // TOTAL + duplicada
     expect(result.draft).toHaveLength(3)
-    // TODO lançamento importado nasce DESPESA — inclusive o estorno.
+    // Linha positiva nasce DESPESA; estorno nasce RECEITA com valor absoluto.
     expect(result.draft[0]).toMatchObject({
       date: '2026-12-25',
       description: 'Loja A',
@@ -64,15 +65,17 @@ describe('importSheetFile (fluxo completo, CSV — mesmo caminho de grid do xlsx
     })
     expect(result.draft[2]).toMatchObject({
       description: 'Cancelamento parcial de compra X',
-      amount: 47.1,
-      original_amount: -47.1, // sinal original preservado (nunca receita)
-      type: 'despesa',
+      amount: 47.1, // valor absoluto
+      original_amount: -47.1, // sinal original preservado
+      type: 'receita', // estorno vira receita de verdade
     })
-    // Nenhuma linha importada vira receita.
-    expect(result.draft.every((item) => item.type !== 'receita')).toBe(true)
+    // Despesas continuam despesa; estornos viram receita.
+    expect(result.draft.every((item) => item.type !== 'receita' || item.original_amount < 0)).toBe(
+      true,
+    )
   })
 
-  it('trata "Data Vencimento" e "Data" (fluxo extrato, também tudo despesa)', async () => {
+  it('trata "Data Vencimento" e "Data" (fluxo extrato, estorno vira receita)', async () => {
     const csv = [
       'Data;Descrição;Valor',
       '2026-12-25;Mercado;100,00',
@@ -81,9 +84,9 @@ describe('importSheetFile (fluxo completo, CSV — mesmo caminho de grid do xlsx
     const file = new File([csv], 'extrato.csv', { type: 'text/csv' })
     const result = await importSheetFile(file, CATEGORIES)
     expect(result.draft[0]).toMatchObject({ type: 'despesa', amount: 100, original_amount: 100 })
-    // Extrato também: descrição com "estorno"/"recebido" NÃO vira receita.
+    // Extrato também: valor negativo vira RECEITA com valor absoluto.
     expect(result.draft[1]).toMatchObject({
-      type: 'despesa',
+      type: 'receita',
       amount: 25,
       original_amount: -25,
     })
