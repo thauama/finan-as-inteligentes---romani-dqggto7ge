@@ -49,6 +49,8 @@ import { useToast } from '@/hooks/use-toast'
 import { getCategoryDescendantIds, isTransactionInCategory } from '@/lib/categories'
 import { brl, currentMonth, formatDate } from '@/lib/format'
 import { exportTransactionsToCsv } from '@/lib/exportCsv'
+import { computeTransactionsTotals } from '@/lib/transactionsTotals'
+import { TransactionsTotalsBar } from '@/components/finance/TransactionsTotalsBar'
 import { ArrowLeftRight } from 'lucide-react'
 import {
   isTransactionSettled,
@@ -250,6 +252,15 @@ export default function TransactionsPage() {
     (Math.min(page, pages) - 1) * PAGE_SIZE,
     Math.min(page, pages) * PAGE_SIZE,
   )
+
+  // ---- Resumo de totais -------------------------------------------------------
+  /**
+   * Somatória dos lançamentos LISTADOS com os filtros ativos (período, conta,
+   * status, busca, categoria...) — a lista completa filtrada, não só a página.
+   * Despesas saem, receitas entram; transferências ficam fora (e aparecem num
+   * total próprio); crédito/estorno importado é debitado das despesas.
+   */
+  const totals = useMemo(() => computeTransactionsTotals(sorted), [sorted])
 
   function updateParam(key: string, value: string) {
     const next = new URLSearchParams(params)
@@ -760,6 +771,8 @@ export default function TransactionsPage() {
           )}
         </div>
       </section>
+
+      <TransactionsTotalsBar totals={totals} count={sorted.length} className="stagger-2" />
 
       <section className="fin-card animate-fade-up stagger-3 overflow-hidden">
         <div className="hidden overflow-x-auto md:block">
